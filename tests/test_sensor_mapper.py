@@ -940,3 +940,13 @@ def test_non_duplicate_hardware_id_unchanged():
     assert mapper.get_hardware_id("temp2f") == "B3D99"
     assert mapper.get_sensor_info("A7C42") is not None
     assert mapper.get_sensor_info("B3D99") is not None
+
+
+def test_wh51_generates_soil_voltage_key():
+    """WH51 maps the ch_soil battery voltage key to its device (issue #299)."""
+    mapper = SensorMapper()
+    keys = mapper._generate_live_data_keys("WH51", "3")
+    assert "soilvolt3" in keys
+    entity_id, name = mapper.generate_entity_id("soilvolt3", "D8174")
+    assert entity_id == "sensor.ecowitt_soil_moisture_battery_voltage_d8174"
+    assert name == "Soil Moisture Battery Voltage CH3"
