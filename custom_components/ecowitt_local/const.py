@@ -658,6 +658,21 @@ SENSOR_TYPES.update(
         16,
     )
 )
+# WH51 battery voltage from the ch_soil livedata block (issue #299)
+SENSOR_TYPES.update(
+    _generate_channel_sensors(
+        "soilvolt",
+        "Soil Moisture Battery Voltage CH{ch}",
+        {
+            "unit": "V",
+            "device_class": "voltage",
+            "state_class": "measurement",
+            "entity_category": "diagnostic",
+            "suggested_display_precision": 2,
+        },
+        16,
+    )
+)
 
 SENSOR_TYPES.update(
     _generate_channel_sensors(

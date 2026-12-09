@@ -1391,6 +1391,37 @@ async def test_coordinator_process_ch_soil_data(coordinator):
 
 
 @pytest.mark.asyncio
+async def test_coordinator_process_ch_soil_voltage(coordinator):
+    """ch_soil "voltage" becomes a soilvolt{ch} sensor (issue #299, GW3000A)."""
+    mock_live_data = {
+        "ch_soil": [
+            {
+                "channel": "1",
+                "name": "",
+                "battery": "1",
+                "voltage": "1.20",
+                "humidity": "--",
+            },
+            {"channel": "2", "battery": "2", "voltage": "1.30", "humidity": "18%"},
+            {"channel": "3", "battery": "2", "humidity": "46%"},  # no voltage
+        ]
+    }
+
+    coordinator.api.get_live_data = AsyncMock(return_value=mock_live_data)
+    coordinator.api.get_all_sensor_mappings = AsyncMock(return_value=[])
+
+    result = await coordinator._async_update_data()
+
+    by_key = {s.get("sensor_key"): s for s in result["sensors"].values()}
+    assert float(by_key["soilvolt1"]["state"]) == pytest.approx(1.2)
+    assert float(by_key["soilvolt2"]["state"]) == pytest.approx(1.3)
+    assert by_key["soilvolt2"]["unit_of_measurement"] == "V"
+    assert by_key["soilvolt2"]["device_class"] == "voltage"
+    assert by_key["soilvolt2"]["entity_category"] == "diagnostic"
+    assert "soilvolt3" not in by_key
+
+
+@pytest.mark.asyncio
 async def test_coordinator_battery_no_double_conversion(coordinator):
     """Test that battery values are not double converted."""
     # Test with live data that has an already converted battery percentage

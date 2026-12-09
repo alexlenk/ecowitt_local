@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.4] - 2026-12-07
+
+### Added
+- **WH51 soil sensor battery voltage**: gateways that send a `voltage` field in the `ch_soil` livedata block (e.g. GW3000A) now get a diagnostic **Soil Moisture Battery Voltage** sensor (V) per soil channel (`soilvolt1`-`soilvolt16`), on the WH51 device next to the existing battery level. The voltage is finer-grained than the 0-5 bar level (1.2 V and 1.3 V both show as low bars). Channels without the field don't get the entity. Thanks to @snakkp for the report (issue #299).
+
 ## [1.11.3] - 2026-11-25
 
 ### Fixed

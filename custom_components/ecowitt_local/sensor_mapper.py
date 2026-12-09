@@ -380,6 +380,7 @@ class SensorMapper:
                         f"soiltemp{ch_num}",
                         f"soilec{ch_num}",
                         f"soilbatt{ch_num}",
+                        f"soilvolt{ch_num}",
                     ]
                 )
         elif sensor_type.lower() in ("wh31", "temp_hum"):
@@ -955,6 +956,7 @@ class SensorMapper:
             "soiltemp": "soil_temperature",  # must precede generic "soil"
             "soilec": "soil_conductivity",  # must precede generic "soil"
             "soilad": "soil_moisture_ad",  # must precede generic "soil"
+            "soilvolt": "soil_moisture_battery_voltage",  # must precede generic "soil"
             "soil": "soil_moisture",
             "pm25_24haqi": "pm25_24haqi_co2",  # WH45/WH46D co2 block 24h AQI (must precede "pm25_24h")
             "pm25_realaqi": "pm25_realaqi_co2",  # WH45/WH46D co2 block real-time AQI (must precede generic "pm25")

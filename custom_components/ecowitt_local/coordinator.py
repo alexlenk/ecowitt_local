@@ -487,6 +487,17 @@ class EcowittLocalDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                                 battery_pct,
                             )
 
+                        # Battery voltage (issue #299, e.g. GW3000A firmware)
+                        voltage = item.get("voltage")
+                        if voltage:
+                            volt_key = f"soilvolt{channel}"
+                            all_sensor_items.append({"id": volt_key, "val": voltage})
+                            _LOGGER.debug(
+                                "Added soil voltage sensor: %s = %sV",
+                                volt_key,
+                                voltage,
+                            )
+
                         # Get signal strength from sensor mapping (we'll add this in processing)
 
         # Extract ch_ec data (WH52 soil sensor: moisture + temperature + conductivity)
