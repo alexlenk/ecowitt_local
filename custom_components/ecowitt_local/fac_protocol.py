@@ -700,10 +700,13 @@ class FacClient:
         """Return a ``/get_version``-style dict."""
         payload = await self.request(CMD_READ_VERSION)
         self.firmware = parse_version(payload)
-        model, _, version = self.firmware.partition("_V")
+        model = self.firmware.partition("_V")[0] or self.firmware
+        # ``version`` keeps the full "MODEL_VERSION" string: the HTTP API
+        # reports it that way too (``"Version: GW1100A_V2.4.5"``) and the
+        # coordinator derives the model from it.
         return {
-            "model": model or self.firmware,
-            "version": f"V{version}" if version else self.firmware,
+            "model": model,
+            "version": self.firmware,
             "firmware": self.firmware,
         }
 

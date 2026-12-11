@@ -313,7 +313,9 @@ class TestFacClient:
             info = await client.get_version()
             assert info["firmware"] == "GW1000B_V1.7.8"
             assert info["model"] == "GW1000B"
-            assert info["version"] == "V1.7.8"
+            # The coordinator derives the model from this field, so it keeps
+            # the full "MODEL_VERSION" string like the HTTP API does.
+            assert info["version"] == "GW1000B_V1.7.8"
             await client.close()
         finally:
             server.close()
@@ -424,6 +426,12 @@ class TestApiFallback:
 
             version = await api.get_version()
             assert version["firmware"] == "GW1000B_V1.7.8"
+            # The coordinator derives the device model from this field.
+            from custom_components.ecowitt_local.coordinator import (
+                extract_model_from_firmware,
+            )
+
+            assert extract_model_from_firmware(version["version"]) == "GW1000B"
         finally:
             await api.close()
             server.close()
