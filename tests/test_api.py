@@ -177,7 +177,8 @@ async def test_get_all_sensor_mappings():
         m.get("http://192.168.1.100/get_sensors_info?page=1", payload=page1_data)
         m.get("http://192.168.1.100/get_sensors_info?page=2", payload=page2_data)
 
-        result = await api.get_all_sensor_mappings()
+        with patch.object(api, "_probe_fac", AsyncMock(return_value=None)):
+            result = await api.get_all_sensor_mappings()
 
         assert len(result) == 2
         assert result[0]["id"] == "D8174"
@@ -269,8 +270,9 @@ async def test_test_connection_failure():
 
     with aioresponses() as m:
         m.get("http://192.168.1.100/get_version", exception=aiohttp.ClientError())
-
-        result = await api.test_connection()
+        # The binary-protocol fallback is exercised in test_fac_protocol.py.
+        with patch.object(api, "_probe_fac", AsyncMock(return_value=None)):
+            result = await api.test_connection()
 
         assert result is False
 
@@ -524,7 +526,8 @@ async def test_get_all_sensor_mappings_with_data_error():
         )
 
         # Should handle DataError on page 2 and continue
-        result = await api.get_all_sensor_mappings()
+        with patch.object(api, "_probe_fac", AsyncMock(return_value=None)):
+            result = await api.get_all_sensor_mappings()
 
         # Should only have page 1 data
         assert len(result) == 1

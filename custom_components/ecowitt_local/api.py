@@ -11,9 +11,20 @@ from urllib.parse import urljoin
 import aiohttp
 from aiohttp import ClientError, ClientSession, ClientTimeout
 
+from .fac_protocol import DEFAULT_PORT as FAC_PORT
+from .fac_protocol import FacClient, FacProtocolError
+
 _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 30
+# Older gateways accept the TCP connection but never answer an HTTP request,
+# so the initial HTTP probe is kept short before falling back to the binary
+# protocol.
+FAC_PROBE_TIMEOUT = 5
+PROTOCOL_HTTP = "http"
+PROTOCOL_FAC = "fac"
+# How long to wait before probing an unreachable gateway again.
+FAC_PROBE_RETRY_SECONDS = 300
 
 
 class EcowittLocalAPIError(Exception):
@@ -63,6 +74,13 @@ class EcowittLocalAPI:
         self._authenticated = False
         self._base_url = f"http://{self._host}"
         self._sensor_pages: Optional[int] = None
+        # Protocol is detected lazily on first use; None means "not yet known".
+        self._protocol: Optional[str] = None
+        self._fac: Optional[FacClient] = None
+        self._fac_info: Dict[str, Any] = {}
+        # Monotonic time of the last failed binary probe, so an unreachable
+        # gateway is not probed twice on every poll.
+        self._fac_probe_failed_at: Optional[float] = None
 
         if self._session is None:
             self._session = ClientSession(
@@ -72,7 +90,10 @@ class EcowittLocalAPI:
             self._close_session = True
 
     async def close(self) -> None:
-        """Close the session."""
+        """Close the session and any binary-protocol connection."""
+        if self._fac is not None:
+            await self._fac.close()
+            self._fac = None
         if self._close_session and self._session:
             await self._session.close()
 
@@ -83,6 +104,95 @@ class EcowittLocalAPI:
     async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         """Async context manager exit."""
         await self.close()
+
+    # -- protocol detection ---------------------------------------------------
+
+    @property
+    def protocol(self) -> Optional[str]:
+        """Return the detected protocol ("http" or "fac"), or None."""
+        return self._protocol
+
+    @property
+    def firmware(self) -> str:
+        """Return the gateway firmware string when known."""
+        return str(self._fac_info.get("firmware", ""))
+
+    async def _probe_fac(self) -> Optional[FacClient]:
+        """Try the binary protocol once and cache the outcome."""
+        now = asyncio.get_running_loop().time()
+        if (
+            self._fac_probe_failed_at is not None
+            and now - self._fac_probe_failed_at < FAC_PROBE_RETRY_SECONDS
+        ):
+            return None
+
+        client = FacClient(self._host, port=FAC_PORT, timeout=FAC_PROBE_TIMEOUT)
+        try:
+            info = await client.get_version()
+        except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
+            _LOGGER.debug(
+                "%s did not answer the binary protocol either: %s", self._host, err
+            )
+            await client.close()
+            self._fac_probe_failed_at = now
+            return None
+
+        self._fac = client
+        self._fac_info = info
+        self._protocol = PROTOCOL_FAC
+        self._fac_probe_failed_at = None
+        _LOGGER.info(
+            "%s speaks the binary (fac) protocol: %s",
+            self._host,
+            info.get("firmware") or "unknown firmware",
+        )
+        return client
+
+    async def _fac_client_or_none(self) -> Optional[FacClient]:
+        """Return a binary-protocol client when the gateway speaks it.
+
+        The HTTP API is tried first by every caller; this is only reached
+        after that request failed. Detection is cached, and a gateway that
+        once answered HTTP is never probed again.
+        """
+        if self._protocol == PROTOCOL_HTTP:
+            return None
+        if self._fac is not None:
+            return self._fac
+        return await self._probe_fac()
+
+    # -- binary protocol reads ------------------------------------------------
+
+    async def _fac_livedata(self) -> Dict[str, Any]:
+        """Read live data over the binary protocol."""
+        client = self._fac
+        if client is None:
+            raise ConnectionError("Binary protocol client not initialised")
+        try:
+            return await client.get_livedata_info()
+        except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
+            raise ConnectionError(f"Binary protocol read failed: {err}") from err
+
+    async def _fac_sensors(self) -> List[Dict[str, Any]]:
+        """Read the sensor hardware IDs over the binary protocol."""
+        client = self._fac
+        if client is None:
+            raise ConnectionError("Binary protocol client not initialised")
+        try:
+            return await client.get_sensors_info()
+        except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
+            raise ConnectionError(f"Binary protocol sensor read failed: {err}") from err
+
+    async def _fac_network_info(self) -> Dict[str, Any]:
+        """Read the gateway MAC address over the binary protocol."""
+        client = self._fac
+        if client is None:
+            raise ConnectionError("Binary protocol client not initialised")
+        try:
+            mac = await client.get_mac()
+        except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
+            raise ConnectionError(f"Binary protocol MAC read failed: {err}") from err
+        return {"mac": mac} if mac else {}
 
     async def authenticate(self) -> bool:
         """Authenticate with the Ecowitt gateway.
@@ -172,6 +282,10 @@ class EcowittLocalAPI:
                         f"HTTP {response.status}: {await response.text()}"
                     )
 
+                # A 200 proves the gateway speaks the HTTP API; stop probing
+                # for the binary protocol.
+                self._protocol = PROTOCOL_HTTP
+
                 try:
                     # Check content type first
                     content_type = response.headers.get("content-type", "").lower()
@@ -228,7 +342,15 @@ class EcowittLocalAPI:
             ConnectionError: Network error
             DataError: Invalid response data
         """
-        data = await self._make_request("/get_livedata_info")
+        if self._protocol == PROTOCOL_FAC:
+            return await self._fac_livedata()
+
+        try:
+            data = await self._make_request("/get_livedata_info")
+        except ConnectionError:
+            if await self._fac_client_or_none() is None:
+                raise
+            return await self._fac_livedata()
 
         if "common_list" not in data:
             raise DataError("Invalid live data response: missing common_list")
@@ -248,7 +370,16 @@ class EcowittLocalAPI:
             ConnectionError: Network error
             DataError: Invalid response data
         """
-        data = await self._make_request("/get_sensors_info", {"page": page})
+        if self._protocol == PROTOCOL_FAC:
+            # The binary protocol has no paging: every sensor comes back at once.
+            return await self._fac_sensors() if page == 1 else []
+
+        try:
+            data = await self._make_request("/get_sensors_info", {"page": page})
+        except ConnectionError:
+            if await self._fac_client_or_none() is None:
+                raise
+            return await self._fac_sensors() if page == 1 else []
 
         # Handle different response formats
         if isinstance(data, list):
@@ -342,7 +473,15 @@ class EcowittLocalAPI:
             ConnectionError: Network error
             DataError: Invalid response data
         """
-        return await self._make_request("/get_version")
+        if self._protocol == PROTOCOL_FAC:
+            return dict(self._fac_info)
+
+        try:
+            return await self._make_request("/get_version")
+        except ConnectionError:
+            if await self._fac_client_or_none() is None:
+                raise
+            return dict(self._fac_info)
 
     async def get_network_info(self) -> Dict[str, Any]:
         """Get gateway network information.
@@ -363,7 +502,15 @@ class EcowittLocalAPI:
             ConnectionError: Network error
             DataError: Invalid response data
         """
-        return await self._make_request("/get_network_info")
+        if self._protocol == PROTOCOL_FAC:
+            return await self._fac_network_info()
+
+        try:
+            return await self._make_request("/get_network_info")
+        except ConnectionError:
+            if await self._fac_client_or_none() is None:
+                raise
+            return await self._fac_network_info()
 
     async def get_soil_calibration(self) -> List[Dict[str, Any]]:
         """Get soil moisture sensor calibration data including AD values.
@@ -375,6 +522,9 @@ class EcowittLocalAPI:
             ConnectionError: Network error
             DataError: Invalid response data
         """
+        if self._protocol == PROTOCOL_FAC:
+            return []
+
         data = await self._make_request("/get_cli_soilad")
         if isinstance(data, list):
             return data
@@ -390,6 +540,9 @@ class EcowittLocalAPI:
             ConnectionError: Network error
             DataError: Invalid response data
         """
+        if self._protocol == PROTOCOL_FAC:
+            return []
+
         data = await self._make_request("/get_cli_lds")
         if isinstance(data, list):
             return data
@@ -405,6 +558,11 @@ class EcowittLocalAPI:
             ConnectionError: Network error
             DataError: Invalid response data
         """
+        if self._protocol == PROTOCOL_FAC:
+            # Binary gateways have no unit settings endpoint; values are
+            # already reported in metric units.
+            return {}
+
         return await self._make_request("/get_units_info")
 
     async def test_connection(self) -> bool:

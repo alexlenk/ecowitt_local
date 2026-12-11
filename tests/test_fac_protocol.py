@@ -1,0 +1,447 @@
+"""Tests for the binary (fac) protocol used by older gateways such as the GW1000B."""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.ecowitt_local.fac_protocol import (
+    CMD_GW1000_LIVEDATA,
+    CMD_READ_SENSOR_ID,
+    CMD_READ_SENSOR_ID_NEW,
+    CMD_READ_VERSION,
+    FacProtocolError,
+    build_frame,
+    checksum,
+    livedata_to_json,
+    parse_frame,
+    parse_livedata,
+    parse_mac,
+    parse_rain,
+    parse_sensor_ids,
+    parse_version,
+    split_frames,
+)
+
+# Captured from a GW1000B running firmware GW1000B_V1.7.8.
+VERSION_REPLY = bytes.fromhex(
+    "ff ff 50 12 0e 47 57 31 30 30 30 42 5f 56 31 2e 37 2e 38 c2"
+)
+LIVEDATA_REPLY = bytes.fromhex(
+    "ffff27007c0100de062808262709262702004407410a00240b00000c0000"
+    "150000000016000017002c111a008a22351b00e323251d00e025271e00da"
+    "262e1f00e8272a2000db282d21002a2963580059005b001900000e000010"
+    "00001100e512000001441300001ab70d00007000e62c0019001600130010"
+    "0254024906fe"
+)
+SENSOR_ID_REPLY = bytes.fromhex(
+    "ffff3ad500ffffffffff0001ffffffffff000200a101019a030300a102021004"
+    "05ffffffff000006000000100000070000001100040800000012000009000000"
+    "1300040a0000001400040b0000001500040c0000001600040d0000001700040e"
+    "00a103030f040fffffffff1f0010ffffffff1f0011ffffffff1f0012ffffffff"
+    "1f0013ffffffff1f0014ffffffff1f0015ffffffff1f0016ffffffff0f0017ff"
+    "ffffff0f0018ffffffff0f0019ffffffff0f001affffffff0f001b00a1040401"
+    "041c00a1050500041dffffffff0f001e00a10606020444"
+)
+
+
+class TestFraming:
+    """Frame construction and validation."""
+
+    def test_request_frame_is_five_bytes(self):
+        assert build_frame(CMD_READ_VERSION) == bytes.fromhex("ffff500353")
+
+    def test_livedata_request_frame(self):
+        assert build_frame(CMD_GW1000_LIVEDATA) == bytes.fromhex("ffff27032a")
+
+    def test_checksum_is_low_byte_of_body_sum(self):
+        body = bytes([0x50, 0x03])
+        assert checksum(body) == 0x53
+
+    def test_parse_frame_returns_command_and_payload(self):
+        command, payload = parse_frame(VERSION_REPLY)
+        assert command == CMD_READ_VERSION
+        assert parse_version(payload) == "GW1000B_V1.7.8"
+
+    def test_parse_frame_rejects_bad_checksum(self):
+        broken = bytearray(VERSION_REPLY)
+        broken[-1] ^= 0xFF
+        with pytest.raises(FacProtocolError, match="checksum"):
+            parse_frame(bytes(broken))
+
+    def test_parse_frame_rejects_truncated_frame(self):
+        with pytest.raises(FacProtocolError, match="truncated"):
+            parse_frame(VERSION_REPLY[:-4])
+
+    def test_two_byte_length_reply(self):
+        command, payload = parse_frame(LIVEDATA_REPLY)
+        assert command == CMD_GW1000_LIVEDATA
+        # The declared length covers command, both length bytes, payload and
+        # checksum: 124 + 2 header bytes == 126 bytes on the wire.
+        assert (LIVEDATA_REPLY[3] << 8) | LIVEDATA_REPLY[4] == 124
+        assert len(payload) == 126 - 5 - 1
+
+    def test_split_frames_handles_back_to_back_frames(self):
+        stream = VERSION_REPLY + build_frame(CMD_READ_SENSOR_ID)
+        assert len(split_frames(stream)) == 2
+
+    def test_split_frames_waits_for_more_data(self):
+        assert split_frames(LIVEDATA_REPLY[:40]) == []
+
+    def test_split_frames_resynchronises_on_garbage(self):
+        stream = b"\x00\x11\x22" + VERSION_REPLY
+        frames = split_frames(stream)
+        assert len(frames) == 1
+        assert parse_frame(frames[0])[0] == CMD_READ_VERSION
+
+
+class TestLivedata:
+    """Decoding the GW1000-style TLV livedata block."""
+
+    def test_parse_livedata_reads_known_items(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        values = parse_livedata(payload)
+        assert values["intemp"] == 222  # 22.2 C
+        assert values["inhumi"] == 40
+        assert values["abs"] == 9767  # 976.7 hPa
+        assert values["rel"] == 9767
+        assert values["outtemp"] == 68  # 6.8 C
+        assert values["outhumi"] == 65
+        assert values["wdir"] == 36
+        assert values["ws"] == 0
+        assert values["sr"] == 0
+        assert values["uvi"] == 0
+
+    def test_parse_livedata_reads_wh31_channels(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        values = parse_livedata(payload)
+        assert values["temp1"] == 138  # 13.8 C
+        assert values["humi1"] == 53
+        assert values["temp2"] == 227
+        # Channel 3 is absent from this sample: its sensor was not reporting.
+        assert "temp3" not in values
+        assert values["temp8"] == 42
+        assert values["humi8"] == 99
+
+    def test_parse_livedata_reads_soil_and_rain(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        values = parse_livedata(payload)
+        assert values["soil1"] == 17
+        assert values["ra_weekly"] == 229  # 22.9 mm
+        assert values["ra_month"] == 324  # 32.4 mm
+        assert values["ra_year"] == 6839  # 683.9 mm
+
+    def test_parse_livedata_stops_on_unknown_item(self):
+        payload = bytes([0x01, 0x00, 0xDE, 0xEE, 0x01, 0x02])
+        assert parse_livedata(payload) == {"intemp": 222}
+
+    def test_parse_livedata_ignores_trailing_partial_item(self):
+        payload = bytes([0x01, 0x00])  # intemp needs two value bytes
+        assert parse_livedata(payload) == {}
+
+    def test_livedata_to_json_matches_http_api_shape(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        data = livedata_to_json(parse_livedata(payload))
+
+        assert "common_list" in data
+        ids = {item["id"]: item for item in data["common_list"]}
+        assert ids["0x02"]["val"] == "6.8"
+        assert ids["0x02"]["unit"] == "C"
+        assert ids["0x07"]["val"] == "65%"
+        assert ids["0x0A"]["val"] == "36"
+        assert ids["0x0B"]["val"] == "0"
+
+        # Indoor sensor and barometer come back in the wh25 block.
+        wh25 = data["wh25"][0]
+        assert wh25["intemp"] == "22.2"
+        assert wh25["unit"] == "C"
+        assert wh25["inhumi"] == "40%"
+        assert wh25["abs"] == "976.7 hPa"
+        assert wh25["rel"] == "976.7 hPa"
+
+    def test_livedata_to_json_builds_ch_aisle(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        data = livedata_to_json(parse_livedata(payload))
+        aisle = {item["id"]: item for item in data["ch_aisle"]}
+        assert aisle["0x1A"]["val"] == "13.8"
+        assert aisle["0x1A"]["channel"] == "1"
+        assert aisle["0x22"]["val"] == "53%"
+        assert aisle["0x22"]["channel"] == "1"
+        assert "0x1C" not in aisle  # channel 3 missing in this sample
+
+    def test_livedata_to_json_builds_soil_and_rain(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        data = livedata_to_json(parse_livedata(payload))
+        assert data["ch_soil"][0]["humidity"] == "17%"
+        rain = {item["id"]: item["val"] for item in data["rain"]}
+        assert rain["0x11"] == "22.9"
+        assert rain["0x12"] == "32.4"
+        assert rain["0x13"] == "683.9"
+
+    def test_livedata_to_json_skips_invalid_sentinels(self):
+        data = livedata_to_json(
+            {
+                "outtemp": 0x7FFF,
+                "outhumi": 0xFF,
+                "intemp": 0x7FFF,
+                "inhumi": 0xFF,
+                "abs": 0xFFFF,
+                "rel": 0xFFFF,
+            }
+        )
+        assert data["common_list"] == []
+        assert "wh25" not in data
+
+
+class TestSensorIds:
+    """Decoding the sensor hardware-ID list."""
+
+    def test_parse_sensor_ids_reads_every_slot(self):
+        _, payload = parse_frame(SENSOR_ID_REPLY)
+        records = parse_sensor_ids(CMD_READ_SENSOR_ID, payload)
+        by_type = {record["type"]: record for record in records}
+
+        # Indoor sensor (WH25) sits in slot 2.
+        assert by_type[2]["id"] == "00A10101"
+        assert by_type[2]["img"] == "wh25"
+        assert by_type[2]["signal"] == 3
+
+        # WH31 channels 1-8 occupy slots 6-13.
+        for slot, expected in (
+            (6, "00000010"),
+            (7, "00000011"),
+            (8, "00000012"),
+            (13, "00000017"),
+        ):
+            assert by_type[slot]["id"] == expected
+            assert by_type[slot]["img"] == "wh31"
+
+        assert by_type[6]["channel"] == "1"
+        assert by_type[13]["channel"] == "8"
+
+    def test_parse_sensor_ids_marks_soil_channel(self):
+        _, payload = parse_frame(SENSOR_ID_REPLY)
+        records = parse_sensor_ids(CMD_READ_SENSOR_ID, payload)
+        by_type = {record["type"]: record for record in records}
+        assert by_type[14]["id"] == "00A10303"
+        assert by_type[14]["img"] == "wh51"
+        assert by_type[14]["channel"] == "1"
+
+    def test_parse_sensor_ids_marks_leak_channel(self):
+        _, payload = parse_frame(SENSOR_ID_REPLY)
+        records = parse_sensor_ids(CMD_READ_SENSOR_ID, payload)
+        by_type = {record["type"]: record for record in records}
+        assert by_type[27]["img"] == "wh55"
+        assert by_type[27]["channel"] == "1"
+
+    def test_parse_sensor_ids_skips_unpaired_slots(self):
+        _, payload = parse_frame(SENSOR_ID_REPLY)
+        records = parse_sensor_ids(CMD_READ_SENSOR_ID, payload)
+        assert 0 not in {record["type"] for record in records}
+        assert 15 not in {record["type"] for record in records}
+
+    def test_parse_sensor_ids_handles_short_payload(self):
+        assert parse_sensor_ids(CMD_READ_SENSOR_ID, b"\x02\x00") == []
+
+
+class TestFixedOffsetReplies:
+    """Version, MAC and rain replies."""
+
+    def test_parse_version(self):
+        _, payload = parse_frame(VERSION_REPLY)
+        assert parse_version(payload) == "GW1000B_V1.7.8"
+
+    def test_parse_mac(self):
+        reply = bytes.fromhex("ffff260900005e005301e1")
+        _, payload = parse_frame(reply)
+        assert parse_mac(payload) == "00:00:5E:00:53:01"
+
+    def test_parse_rain(self):
+        reply = bytes.fromhex("ffff34170000000000000000000000e50000014400001ab746")
+        _, payload = parse_frame(reply)
+        totals = parse_rain(payload)
+        assert totals["ra_daily"] == 0
+        assert totals["ra_weekly"] == 0xE5
+        assert totals["ra_month"] == 0x144
+        assert totals["ra_year"] == 0x1AB7
+
+
+class _FakeGateway:
+    """A tiny TCP server that replays captured replies for each command."""
+
+    def __init__(self, replies):
+        self._replies = replies
+        self.requests = []
+
+    async def handle(self, reader, writer):
+        try:
+            while True:
+                data = await reader.read(64)
+                if not data:
+                    break
+                while len(data) >= 5:
+                    command = data[2]
+                    self.requests.append(command)
+                    reply = self._replies.get(command)
+                    if reply:
+                        writer.write(reply)
+                        await writer.drain()
+                    data = data[5:]
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+        finally:
+            writer.close()
+
+
+async def _serve(replies):
+    import asyncio
+
+    gateway = _FakeGateway(replies)
+    server = await asyncio.start_server(gateway.handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    return gateway, server, port
+
+
+class TestFacClient:
+    """The async client against a fake gateway."""
+
+    async def test_client_reads_version_over_a_socket(self, socket_enabled):
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        _, server, port = await _serve({CMD_READ_VERSION: VERSION_REPLY})
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=5)
+            info = await client.get_version()
+            assert info["firmware"] == "GW1000B_V1.7.8"
+            assert info["model"] == "GW1000B"
+            assert info["version"] == "V1.7.8"
+            await client.close()
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_client_reuses_one_connection(self, socket_enabled):
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        gateway, server, port = await _serve(
+            {
+                CMD_READ_VERSION: VERSION_REPLY,
+                CMD_GW1000_LIVEDATA: LIVEDATA_REPLY,
+            }
+        )
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=5)
+            await client.get_version()
+            await client.get_livedata_info()
+            await client.get_version()
+            # Two sockets were never opened: the connection is kept open.
+            assert gateway.requests == [
+                CMD_READ_VERSION,
+                CMD_GW1000_LIVEDATA,
+                CMD_READ_VERSION,
+            ]
+            await client.close()
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_client_returns_livedata_json(self, socket_enabled):
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        _, server, port = await _serve(
+            {
+                CMD_READ_VERSION: VERSION_REPLY,
+                CMD_GW1000_LIVEDATA: LIVEDATA_REPLY,
+            }
+        )
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=5)
+            data = await client.get_livedata_info()
+            assert data["wh25"][0]["intemp"] == "22.2"
+            assert any(item["id"] == "0x02" for item in data["common_list"])
+            await client.close()
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_probe_detects_a_fac_gateway(self, socket_enabled):
+        from custom_components.ecowitt_local.fac_protocol import probe
+
+        _, server, port = await _serve({CMD_READ_VERSION: VERSION_REPLY})
+        try:
+            info = await probe("127.0.0.1", port=port, timeout=5)
+            assert info is not None
+            assert info["firmware"] == "GW1000B_V1.7.8"
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_probe_returns_none_for_a_silent_host(self, socket_enabled):
+        import asyncio
+
+        from custom_components.ecowitt_local.fac_protocol import probe
+
+        # A listener that accepts and never answers.
+        server = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            assert await probe("127.0.0.1", port=port, timeout=0.5) is None
+        finally:
+            server.close()
+            await server.wait_closed()
+
+
+class TestApiFallback:
+    """The public API falls back to the binary protocol when HTTP is dead."""
+
+    async def test_api_uses_fac_when_http_fails(self, socket_enabled, monkeypatch):
+        import custom_components.ecowitt_local.api as api_module
+        from custom_components.ecowitt_local.api import (
+            PROTOCOL_FAC,
+            EcowittLocalAPI,
+        )
+
+        _, server, port = await _serve(
+            {
+                CMD_READ_VERSION: VERSION_REPLY,
+                CMD_GW1000_LIVEDATA: LIVEDATA_REPLY,
+                CMD_READ_SENSOR_ID: SENSOR_ID_REPLY,
+                CMD_READ_SENSOR_ID_NEW: SENSOR_ID_REPLY,
+            }
+        )
+        monkeypatch.setattr(api_module, "FAC_PORT", port)
+        api = EcowittLocalAPI("127.0.0.1", "")
+        try:
+            # Nothing listens on port 80, so the HTTP attempt fails and the
+            # binary protocol is used instead.
+            data = await api.get_live_data()
+            assert api.protocol == PROTOCOL_FAC
+            assert data["wh25"][0]["intemp"] == "22.2"
+            assert data["wh25"][0]["abs"] == "976.7 hPa"
+
+            sensors = await api.get_sensor_mapping(1)
+            assert any(s["id"] == "00000010" for s in sensors)
+            assert await api.get_sensor_mapping(2) == []
+
+            version = await api.get_version()
+            assert version["firmware"] == "GW1000B_V1.7.8"
+        finally:
+            await api.close()
+            server.close()
+            await server.wait_closed()
+
+    async def test_api_reports_connection_error_when_both_fail(
+        self, socket_enabled, monkeypatch
+    ):
+        import custom_components.ecowitt_local.api as api_module
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+        from custom_components.ecowitt_local.api import EcowittLocalAPI
+
+        monkeypatch.setattr(api_module, "FAC_PORT", 1)
+        api = EcowittLocalAPI("127.0.0.1", "")
+        try:
+            with pytest.raises(APIConnectionError):
+                await api.get_live_data()
+        finally:
+            await api.close()
