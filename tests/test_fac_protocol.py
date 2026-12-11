@@ -21,6 +21,7 @@ from custom_components.ecowitt_local.fac_protocol import (
     parse_version,
     split_frames,
 )
+from custom_components.ecowitt_local.fac_protocol import _TLV
 
 # Captured from a GW1000B running firmware GW1000B_V1.7.8.
 VERSION_REPLY = bytes.fromhex(
@@ -130,6 +131,77 @@ class TestLivedata:
         assert values["ra_month"] == 324  # 32.4 mm
         assert values["ra_year"] == 6839  # 683.9 mm
 
+    def test_parse_livedata_decodes_the_co2_block(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        values = parse_livedata(payload)
+        # The gateway sends a WH45: temp, humidity, PM10/PM2.5 (+24h),
+        # CO2 (+24h) and a battery level.
+        assert values["co2_temp"] == 230  # 23.0 C
+        assert values["co2_humi"] == 44
+        assert values["co2_pm10"] == 25
+        assert values["co2_pm10_24h"] == 22
+        assert values["co2_pm25"] == 19
+        assert values["co2_pm25_24h"] == 16
+        assert values["co2"] == 596
+        assert values["co2_24h"] == 585
+        assert values["co2_batt"] == 6
+
+    def test_parse_livedata_consumes_the_whole_payload(self):
+        """Every byte before the checksum must be accounted for.
+
+        If the item-width table is out of sync with the firmware, decoding
+        stops early and silently drops everything after the bad item.
+        """
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        consumed = 0
+        while consumed < len(payload):
+            entry = _TLV.get(payload[consumed])
+            assert entry is not None, f"unknown item 0x{payload[consumed]:02X}"
+            consumed += 1 + entry[1]
+        assert consumed == len(payload)
+
+    def test_parse_livedata_decodes_a_wh46_block(self):
+        # 24 byte block: WH45 fields plus PM1.0/PM4.0 and their averages.
+        block = bytes.fromhex(
+            "00e6"
+            "2c"
+            "0019"
+            "0016"
+            "0013"
+            "0010"
+            "0254"
+            "0249"
+            "0005"
+            "0006"
+            "0007"
+            "0008"
+            "05"
+        )
+        payload = bytes([0x71]) + block
+        values = parse_livedata(payload)
+        assert values["co2"] == 596
+        assert values["co2_pm1"] == 5
+        assert values["co2_pm1_24h"] == 6
+        assert values["co2_pm4"] == 7
+        assert values["co2_pm4_24h"] == 8
+        assert values["co2_batt"] == 5
+
+    def test_livedata_to_json_builds_the_co2_block(self):
+        _, payload = parse_frame(LIVEDATA_REPLY)
+        data = livedata_to_json(parse_livedata(payload))
+        combo = data["co2"][0]
+        assert combo["temp"] == "23"
+        assert combo["unit"] == "C"
+        assert combo["humidity"] == "44%"
+        assert combo["PM25"] == "19"
+        assert combo["PM25_24H"] == "16"
+        assert combo["PM10"] == "25"
+        assert combo["PM10_24H"] == "22"
+        assert combo["CO2"] == "596"
+        assert combo["CO2_24H"] == "585"
+        assert combo["battery"] == "6"
+        assert "PM1" not in combo
+
     def test_parse_livedata_stops_on_unknown_item(self):
         payload = bytes([0x01, 0x00, 0xDE, 0xEE, 0x01, 0x02])
         assert parse_livedata(payload) == {"intemp": 222}
@@ -204,6 +276,11 @@ class TestSensorIds:
         assert by_type[2]["id"] == "00A10101"
         assert by_type[2]["img"] == "wh25"
         assert by_type[2]["signal"] == 3
+
+        # Slot 3 is the WH40 rain gauge; its id is reported by the gateway.
+        assert by_type[3]["id"] == "00A10202"
+        assert by_type[3]["img"] == "wh40"
+        assert by_type[3]["name"] == "WH40"
 
         # WH31 channels 1-8 occupy slots 6-13.
         for slot, expected in (

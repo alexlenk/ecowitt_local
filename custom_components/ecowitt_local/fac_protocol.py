@@ -188,7 +188,15 @@ _TLV: Dict[int, Tuple[str, int]] = {
     0x17: ("uvi", 1),
     0x19: ("daywindmax", 2),
     0x2A: ("pm25", 2),
+    0x4B: ("aqi", 2),
     0x4C: ("lowbatt", 16),
+    0x4D: ("pm25_24avg", 2),
+    0x4E: ("pm25_24avg2", 2),
+    0x4F: ("pm25_24avg3", 2),
+    0x50: ("pm25_24avg4", 2),
+    0x51: ("pm25_ch2", 2),
+    0x52: ("pm25_ch3", 2),
+    0x53: ("pm25_ch4", 2),
     0x58: ("leak1", 1),
     0x59: ("leak2", 1),
     0x5A: ("leak3", 1),
@@ -196,6 +204,19 @@ _TLV: Dict[int, Tuple[str, int]] = {
     0x60: ("lightning", 1),
     0x61: ("lightning_time", 4),
     0x62: ("lightning_power", 4),
+    0x63: ("tf_usr1", 3),
+    0x64: ("tf_usr2", 3),
+    0x65: ("tf_usr3", 3),
+    0x66: ("tf_usr4", 3),
+    0x67: ("tf_usr5", 3),
+    0x68: ("tf_usr6", 3),
+    0x69: ("tf_usr7", 3),
+    0x6A: ("tf_usr8", 3),
+    # 0x6B is both the WH34 battery block and the WH46 CO2 block; both are
+    # 24 bytes wide, so skipping either way stays in sync.
+    0x6B: ("co2_wh46_raw", 24),
+    0x70: ("co2_raw", 16),
+    0x71: ("co2_wh46_raw", 24),
     0x7A: ("rain_prio", 1),
     0x7B: ("rcsation", 1),
     0x88: ("raintime", 4),
@@ -268,6 +289,38 @@ _SOIL_CH_IDS = {
 }
 
 
+def _decode_co2(block: bytes) -> Dict[str, int]:
+    """Decode a WH45 (16 byte) or WH46 (24 byte) CO2 block.
+
+    Layout from the vendor client's parser: temperature, humidity, PM10 and
+    its 24 h average, PM2.5 and its 24 h average, CO2 and its 24 h average,
+    then (WH46 only) PM1.0/PM4.0 with their averages, then battery.
+    """
+    values = {
+        "co2_temp": int.from_bytes(block[0:2], "big"),
+        "co2_humi": block[2],
+        "co2_pm10": int.from_bytes(block[3:5], "big"),
+        "co2_pm10_24h": int.from_bytes(block[5:7], "big"),
+        "co2_pm25": int.from_bytes(block[7:9], "big"),
+        "co2_pm25_24h": int.from_bytes(block[9:11], "big"),
+        "co2": int.from_bytes(block[11:13], "big"),
+        "co2_24h": int.from_bytes(block[13:15], "big"),
+    }
+    if len(block) >= 24:
+        values.update(
+            {
+                "co2_pm1": int.from_bytes(block[15:17], "big"),
+                "co2_pm1_24h": int.from_bytes(block[17:19], "big"),
+                "co2_pm4": int.from_bytes(block[19:21], "big"),
+                "co2_pm4_24h": int.from_bytes(block[21:23], "big"),
+                "co2_batt": block[23],
+            }
+        )
+    else:
+        values["co2_batt"] = block[15]
+    return values
+
+
 def parse_livedata(payload: bytes) -> Dict[str, int]:
     """Decode a ``0x27`` payload into ``{field: raw integer}``.
 
@@ -292,7 +345,10 @@ def parse_livedata(payload: bytes) -> Dict[str, int]:
         name, width = entry
         if i + 1 + width > len(payload):
             break
-        values[name] = int.from_bytes(payload[i + 1 : i + 1 + width], "big")
+        if name in ("co2_raw", "co2_wh46_raw"):
+            values.update(_decode_co2(payload[i + 1 : i + 1 + width]))
+        else:
+            values[name] = int.from_bytes(payload[i + 1 : i + 1 + width], "big")
         i += 1 + width
     return values
 
@@ -306,15 +362,15 @@ def parse_livedata(payload: bytes) -> Dict[str, int]:
 # SensorMapper._extract_channel_from_type_num.
 _SENSOR_SLOTS: Dict[int, Tuple[str, str]] = {
     0: ("wh65", "WH65"),
+    1: ("wh68", "WH68"),
     2: ("wh25", "WH25"),
-    4: ("wh40", "WH40"),
+    3: ("wh40", "WH40"),
     5: ("wh26", "WH26"),
-    22: ("wh41", "WH41"),
-    23: ("wh41", "WH41"),
-    24: ("wh41", "WH41"),
-    25: ("wh41", "WH41"),
     26: ("wh57", "WH57"),
-    48: ("wh57", "WH57"),
+    39: ("wh45", "WH45"),
+    48: ("wh90", "WS90"),
+    49: ("wh85", "WH85"),
+    70: ("wn20", "WN20"),
     73: ("wh90", "WS90"),
 }
 
@@ -327,6 +383,8 @@ def _slot_meta(slot: int) -> Tuple[str, str]:
         return "wh31", "WH31"
     if 14 <= slot <= 21:
         return "wh51", "WH51"
+    if 22 <= slot <= 25:
+        return "wh41", "WH41"
     if 27 <= slot <= 30:
         return "wh55", "WH55"
     if 31 <= slot <= 38:
@@ -370,8 +428,6 @@ def parse_sensor_ids(command: int, payload: bytes) -> List[Dict[str, Any]]:
     i = 0
     while i + 7 <= len(payload):
         slot = payload[i]
-        if slot > 48:
-            break
         sensor_id = int.from_bytes(payload[i + 1 : i + 5], "big")
         battery = payload[i + 5]
         signal = payload[i + 6]
@@ -580,6 +636,31 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
             continue
         leaks.append({"channel": str(ch), "state": str(state)})
 
+    # WH45 / WH46 combo sensor: CO2, particulates, temperature and humidity.
+    co2: List[Dict[str, Any]] = []
+    if "co2" in raw:
+        combo: Dict[str, Any] = {
+            "temp": f"{raw['co2_temp'] / 10:g}",
+            "unit": "C",
+            "humidity": f"{raw['co2_humi']}%",
+            "PM25": str(raw["co2_pm25"]),
+            "PM25_24H": str(raw["co2_pm25_24h"]),
+            "PM10": str(raw["co2_pm10"]),
+            "PM10_24H": str(raw["co2_pm10_24h"]),
+            "CO2": str(raw["co2"]),
+            "CO2_24H": str(raw["co2_24h"]),
+            "battery": str(raw.get("co2_batt", "")),
+        }
+        for field, key in (
+            ("co2_pm1", "PM1"),
+            ("co2_pm1_24h", "PM1_24H"),
+            ("co2_pm4", "PM4"),
+            ("co2_pm4_24h", "PM4_24H"),
+        ):
+            if field in raw:
+                combo[key] = str(raw[field])
+        co2.append(combo)
+
     result: Dict[str, Any] = {"common_list": common}
     if wh25:
         result["wh25"] = wh25
@@ -591,6 +672,8 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
         result["ch_soil"] = ch_soil
     if leaks:
         result["leak_ch"] = leaks
+    if co2:
+        result["co2"] = co2
     return result
 
 
