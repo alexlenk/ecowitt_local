@@ -193,10 +193,10 @@ class TestLivedata:
         assert combo["temp"] == "23"
         assert combo["unit"] == "C"
         assert combo["humidity"] == "44%"
-        assert combo["PM25"] == "19"
-        assert combo["PM25_24H"] == "16"
-        assert combo["PM10"] == "25"
-        assert combo["PM10_24H"] == "22"
+        assert combo["PM25"] == "1.9"
+        assert combo["PM25_24H"] == "1.6"
+        assert combo["PM10"] == "2.5"
+        assert combo["PM10_24H"] == "2.2"
         assert combo["CO2"] == "596"
         assert combo["CO2_24H"] == "585"
         assert combo["battery"] == "6"
@@ -233,12 +233,10 @@ class TestLivedata:
     def test_livedata_to_json_builds_ch_aisle(self):
         _, payload = parse_frame(LIVEDATA_REPLY)
         data = livedata_to_json(parse_livedata(payload))
-        aisle = {item["id"]: item for item in data["ch_aisle"]}
-        assert aisle["0x1A"]["val"] == "13.8"
-        assert aisle["0x1A"]["channel"] == "1"
-        assert aisle["0x22"]["val"] == "53%"
-        assert aisle["0x22"]["channel"] == "1"
-        assert "0x1C" not in aisle  # channel 3 missing in this sample
+        aisle = {item["channel"]: item for item in data["ch_aisle"]}
+        assert aisle["1"]["temp"] == "13.8"
+        assert aisle["1"]["humidity"] == "53%"
+        assert "3" not in aisle  # channel 3 missing in this sample
 
     def test_livedata_to_json_builds_soil_and_rain(self):
         _, payload = parse_frame(LIVEDATA_REPLY)
@@ -248,6 +246,13 @@ class TestLivedata:
         assert rain["0x11"] == "22.9"
         assert rain["0x12"] == "32.4"
         assert rain["0x13"] == "683.9"
+
+    def test_livedata_to_json_builds_ch_leak(self):
+        data = livedata_to_json({"leak1": 0, "leak2": 1, "leak3": 0xFF})
+        assert data["ch_leak"] == [
+            {"channel": "1", "status": "Normal"},
+            {"channel": "2", "status": "Leak"},
+        ]
 
     def test_livedata_to_json_skips_invalid_sentinels(self):
         data = livedata_to_json(
@@ -292,7 +297,7 @@ class TestSensorIds:
         # Indoor sensor (WH25) sits in slot 2.
         assert by_type[2]["id"] == "00A10101"
         assert by_type[2]["img"] == "wh25"
-        assert by_type[2]["signal"] == 3
+        assert by_type[2]["signal"] == "3"
         # The byte before the signal is not a battery level on this firmware,
         # so it is not reported at all.
         assert "batt" not in by_type[2]
@@ -322,7 +327,7 @@ class TestSensorIds:
         assert by_type[14]["id"] == "00A10303"
         assert by_type[14]["img"] == "wh51"
         assert by_type[14]["channel"] == "1"
-        assert by_type[14]["signal"] == 4
+        assert by_type[14]["signal"] == "4"
         assert "batt" not in by_type[14]
 
     def test_parse_sensor_ids_marks_leak_channel(self):
@@ -351,12 +356,12 @@ class TestSensorIds:
         assert by_type[39]["id"] == "00A10707"
         assert by_type[39]["img"] == "wh45"
         assert by_type[39]["name"] == "WH45"
-        assert by_type[39]["signal"] == 0
+        assert by_type[39]["signal"] == "0"
 
         # ...and the WH40 in slot 3, which the old reply also carried.
         assert by_type[3]["id"] == "00A10202"
         assert by_type[3]["img"] == "wh40"
-        assert by_type[3]["signal"] == 0
+        assert by_type[3]["signal"] == "0"
 
         # Every slot from 0 to 48 is present in the payload; absent ones are
         # reported as FFFFFFFF and must be dropped.
@@ -777,11 +782,66 @@ class TestApiFacMode:
         assert await api.get_network_info() == {"mac": "00:00:5E:00:53:01"}
         assert await api.get_soil_calibration() == []
         assert await api.get_lds_config() == []
-        assert await api.get_units() == {}
+        assert await api.get_units() == {"temperature": "0"}
 
         await api.close()
         client.close.assert_awaited_once()
         assert api.protocol is None  # re-detected if used again
+
+    async def test_fac_gateway_entities_through_the_coordinator(
+        self, hass, mock_config_entry
+    ):
+        """Binary-protocol data must give the same entities as the HTTP API."""
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from custom_components.ecowitt_local.coordinator import (
+            EcowittLocalDataUpdateCoordinator,
+        )
+
+        raw = parse_livedata(parse_frame(LIVEDATA_REPLY)[1])
+        raw["leak1"] = 1  # WH55 channel 1 reports water
+        client = MagicMock()
+        client.get_livedata_info = AsyncMock(return_value=livedata_to_json(raw))
+        client.get_sensors_info = AsyncMock(
+            return_value=parse_sensor_ids(
+                CMD_READ_SENSOR_ID_NEW, parse_frame(SENSOR_ID_NEW_REPLY)[1]
+            )
+        )
+        client.close = AsyncMock()
+        api = await self._fac_api(client)
+        mock_config_entry.add_to_hass(hass)
+        with patch(
+            "custom_components.ecowitt_local.coordinator.EcowittLocalAPI",
+            return_value=api,
+        ):
+            coordinator = EcowittLocalDataUpdateCoordinator(hass, mock_config_entry)
+        coordinator._process_gateway_info = AsyncMock(return_value={})
+
+        await coordinator._update_sensor_mapping()
+        data = await coordinator._process_live_data(await api.get_live_data())
+        await api.close()
+        sensors = data["sensors"].values()
+
+        def entity(key, hardware_id):
+            return next(
+                s
+                for s in sensors
+                if s["sensor_key"] == key and s["hardware_id"] == hardware_id
+            )
+
+        # The gateway reports Celsius; it must not be converted again as if it
+        # were Fahrenheit (13.8 would become -10.1).
+        wh31 = entity("temp1f", "00000010")
+        assert wh31["state"] == 13.8
+        assert wh31["unit_of_measurement"] == "°C"
+        assert entity("humidity1", "00000010")["state"] == 53
+        # The WH55 leak sensor reads the live leak state.
+        assert entity("leak_ch1", "00A10404")["state"] == 1
+        # Particulates arrive in 0.1 ug/m3 steps.
+        assert entity("pm10_co2", "00A10707")["state"] == 2.5
+        assert entity("pm25_co2", "00A10707")["state"] == 1.9
+        # The signal level (0-4) becomes a percentage.
+        assert entity("signal_00000010", "00000010")["state"] == "25"
 
     async def test_fac_read_errors_become_connection_errors(self):
         from unittest.mock import AsyncMock, MagicMock
@@ -913,7 +973,7 @@ class TestOptionalFields:
             "co2_pm4": 9,
         }
         combo = livedata_to_json(raw)["co2"][0]
-        assert (combo["PM1"], combo["PM4"]) == ("5", "9")
+        assert (combo["PM1"], combo["PM4"]) == ("0.5", "0.9")
         assert "PM1_24H" not in combo
 
     async def test_client_prefers_the_extended_sensor_reply(self, socket_enabled):

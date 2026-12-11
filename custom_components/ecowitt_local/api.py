@@ -552,8 +552,8 @@ class EcowittLocalAPI:
         """
         if self._protocol == PROTOCOL_FAC:
             # Binary gateways have no unit settings endpoint; values are
-            # already reported in metric units.
-            return {}
+            # always reported in metric units ("0" = Celsius).
+            return {"temperature": "0"}
 
         return await self._make_request("/get_units_info")
 

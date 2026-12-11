@@ -260,8 +260,6 @@ for _sid, _name, _width in (
     _TLV[_sid] = (_name, _width)
 
 # Channel -> hex id of the corresponding common_list entry.
-_TEMP_CH_IDS = {ch: 0x1A + (ch - 1) for ch in range(1, 9)}
-_HUMI_CH_IDS = {ch: 0x22 + (ch - 1) for ch in range(1, 9)}
 _LEAF_CH_IDS = {ch: 0x72 + (ch - 1) for ch in range(1, 9)}
 _SOIL_CH_IDS = {
     ch: sid
@@ -445,7 +443,7 @@ def parse_sensor_ids(command: int, payload: bytes) -> List[Dict[str, Any]]:
         record: Dict[str, Any] = {
             "id": f"{sensor_id:08X}",
             "type": slot,
-            "signal": signal,
+            "signal": str(signal),  # HTTP get_sensors_info reports strings
             "img": img,
         }
         if channel is not None:
@@ -598,25 +596,13 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
         humi = raw.get(f"humi{ch}")
         if temp is None and humi is None:
             continue
+        # One dict per channel, the shape the HTTP get_livedata_info uses.
+        item: Dict[str, Any] = {"channel": str(ch), "unit": "C"}
         if temp is not None:
-            ch_aisle.append(
-                {
-                    "channel": str(ch),
-                    "name": f"temp{ch}",
-                    "id": f"0x{_TEMP_CH_IDS[ch]:02X}",
-                    "val": f"{temp / 10:g}",
-                    "unit": "C",
-                }
-            )
+            item["temp"] = f"{temp / 10:g}"
         if humi is not None and humi != INVALID_U8:
-            ch_aisle.append(
-                {
-                    "channel": str(ch),
-                    "name": f"humi{ch}",
-                    "id": f"0x{_HUMI_CH_IDS[ch]:02X}",
-                    "val": f"{humi}%",
-                }
-            )
+            item["humidity"] = f"{humi}%"
+        ch_aisle.append(item)
 
     # WH51 soil channels.
     ch_soil: List[Dict[str, Any]] = []
@@ -637,7 +623,8 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
         state = raw.get(f"leak{ch}")
         if state is None or state == INVALID_U8:
             continue
-        leaks.append({"channel": str(ch), "state": str(state)})
+        # The coordinator reads "Normal" as dry and anything else as a leak.
+        leaks.append({"channel": str(ch), "status": "Normal" if state == 0 else "Leak"})
 
     # WH45 / WH46 combo sensor: CO2, particulates, temperature and humidity.
     co2: List[Dict[str, Any]] = []
@@ -646,10 +633,10 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
             "temp": f"{raw['co2_temp'] / 10:g}",
             "unit": "C",
             "humidity": f"{raw['co2_humi']}%",
-            "PM25": str(raw["co2_pm25"]),
-            "PM25_24H": str(raw["co2_pm25_24h"]),
-            "PM10": str(raw["co2_pm10"]),
-            "PM10_24H": str(raw["co2_pm10_24h"]),
+            "PM25": f"{raw['co2_pm25'] / 10:g}",
+            "PM25_24H": f"{raw['co2_pm25_24h'] / 10:g}",
+            "PM10": f"{raw['co2_pm10'] / 10:g}",
+            "PM10_24H": f"{raw['co2_pm10_24h'] / 10:g}",
             "CO2": str(raw["co2"]),
             "CO2_24H": str(raw["co2_24h"]),
             "battery": str(raw.get("co2_batt", "")),
@@ -661,7 +648,7 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
             ("co2_pm4_24h", "PM4_24H"),
         ):
             if field in raw:
-                combo[key] = str(raw[field])
+                combo[key] = f"{raw[field] / 10:g}"  # 0.1 ug/m3 units
         co2.append(combo)
 
     result: Dict[str, Any] = {"common_list": common}
@@ -674,7 +661,7 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
     if ch_soil:
         result["ch_soil"] = ch_soil
     if leaks:
-        result["leak_ch"] = leaks
+        result["ch_leak"] = leaks
     if co2:
         result["co2"] = co2
     return result
