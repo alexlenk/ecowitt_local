@@ -679,6 +679,19 @@ class TestFacClientFailures:
             server.close()
             await server.wait_closed()
 
+    async def test_close_swallows_a_socket_error(self):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        writer = MagicMock()
+        writer.wait_closed = AsyncMock(side_effect=OSError("reset"))
+        client = FacClient("192.0.2.1")
+        client._writer = writer
+        await client.close()  # a failing teardown must not raise
+        writer.close.assert_called_once()
+        assert client._writer is None
+
     async def test_client_times_out_on_a_trickling_gateway(self, socket_enabled):
         import asyncio
 
