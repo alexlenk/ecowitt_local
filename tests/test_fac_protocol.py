@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from custom_components.ecowitt_local.fac_protocol import (
+    _TLV,
     CMD_GW1000_LIVEDATA,
     CMD_READ_SENSOR_ID,
     CMD_READ_SENSOR_ID_NEW,
@@ -21,7 +22,6 @@ from custom_components.ecowitt_local.fac_protocol import (
     parse_version,
     split_frames,
 )
-from custom_components.ecowitt_local.fac_protocol import _TLV
 
 # Captured from a GW1000B running firmware GW1000B_V1.7.8.
 VERSION_REPLY = bytes.fromhex(
@@ -574,3 +574,360 @@ class TestApiFallback:
                 await api.get_live_data()
         finally:
             await api.close()
+
+
+class TestMalformedInput:
+    """Short, corrupt and interleaved byte streams."""
+
+    def test_build_frame_rejects_oversized_payload(self):
+        with pytest.raises(FacProtocolError, match="too long"):
+            build_frame(CMD_READ_VERSION, bytes(253))
+
+    def test_parse_frame_rejects_bad_header(self):
+        with pytest.raises(FacProtocolError, match="header"):
+            parse_frame(b"\x00\x00\x50\x03\x53")
+
+    def test_split_frames_drops_garbage_without_header(self):
+        assert split_frames(b"\x01\x02\x03\x04\x05") == []
+
+    def test_split_frames_waits_for_two_byte_length(self):
+        assert split_frames(LIVEDATA_REPLY[:4]) == []
+
+    def test_split_frames_resyncs_after_nonsense_length(self):
+        assert split_frames(b"\xff\xff\x50\x01" + VERSION_REPLY) == [VERSION_REPLY]
+        assert split_frames(b"\xff\xff\x50\x01\x00") == []
+
+    def test_parse_mac_rejects_short_payload(self):
+        assert parse_mac(b"\x00\x01") == ""
+
+    def test_parse_sensor_ids_maps_every_multichannel_range(self):
+        slots = (22, 31, 40, 58, 66, 70)
+        payload = b"".join(
+            bytes([slot]) + (0x100 + slot).to_bytes(4, "big") + b"\x00\x04"
+            for slot in slots
+        )
+        by_type = {
+            r["type"]: r for r in parse_sensor_ids(CMD_READ_SENSOR_ID_NEW, payload)
+        }
+        assert (by_type[22]["img"], by_type[22]["channel"]) == ("wh41", "1")
+        assert (by_type[31]["img"], by_type[31]["channel"]) == ("wh34", "1")
+        assert (by_type[40]["img"], by_type[40]["channel"]) == ("wh35", "1")
+        assert (by_type[58]["img"], by_type[58]["channel"]) == ("wh51", "9")
+        assert (by_type[66]["img"], by_type[66]["channel"]) == ("wh54", "1")
+        assert "channel" not in by_type[70]
+
+    def test_parse_sensor_ids_names_unknown_slot(self):
+        payload = bytes([99]) + (0x1234).to_bytes(4, "big") + b"\x00\x01"
+        (record,) = parse_sensor_ids(CMD_READ_SENSOR_ID_NEW, payload)
+        assert (record["img"], record["name"]) == ("", "slot99")
+
+
+class TestFacClientFailures:
+    """The client gives up cleanly and never leaves a socket open."""
+
+    async def test_client_skips_garbage_and_stale_frames(self, socket_enabled):
+        import asyncio
+
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        async def handle(reader, writer):
+            await reader.read(64)
+            # Garbage, then a stale livedata frame, then the real answer.
+            writer.write(b"\x00\x01" + LIVEDATA_REPLY + VERSION_REPLY)
+            await writer.drain()
+            await reader.read(64)
+            writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=5)
+            info = await client.get_version()
+            assert info["firmware"] == "GW1000B_V1.7.8"
+            assert client._buffer == b""
+            await client.close()
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_client_retries_once_then_raises_when_closed(self, socket_enabled):
+        import asyncio
+
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        connections = []
+
+        async def handle(reader, writer):
+            connections.append(writer)
+            await reader.read(64)
+            writer.close()  # hang up without answering
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=5)
+            with pytest.raises(FacProtocolError, match="closed the connection"):
+                await client.get_version()
+            assert len(connections) == 2  # one retry, no loop
+            assert client._writer is None  # the socket was closed
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_client_times_out_on_a_trickling_gateway(self, socket_enabled):
+        import asyncio
+
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        async def handle(reader, writer):
+            await reader.read(64)
+            try:
+                while True:  # never a whole frame, but never silent
+                    writer.write(b"\x00")
+                    await writer.drain()
+                    await asyncio.sleep(0.05)
+            except ConnectionError:
+                writer.close()
+
+        server = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=0.3)
+            with pytest.raises(FacProtocolError):
+                await client.get_version()
+            assert client._writer is None
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    async def test_client_reads_mac_and_falls_back_to_short_sensor_reply(
+        self, socket_enabled
+    ):
+        from custom_components.ecowitt_local.fac_protocol import (
+            CMD_READ_MAC,
+            FacClient,
+        )
+
+        _, server, port = await _serve(
+            {
+                CMD_READ_MAC: bytes.fromhex("ffff2609" + "00005e005301" + "e1"),
+                CMD_READ_SENSOR_ID_NEW: VERSION_REPLY,  # wrong reply: rejected
+                CMD_READ_SENSOR_ID: SENSOR_ID_REPLY,
+            }
+        )
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=0.5)
+            assert await client.get_mac() == "00:00:5E:00:53:01"
+            sensors = await client.get_sensors_info()
+            assert any(s["img"] == "wh25" for s in sensors)
+            await client.close()
+        finally:
+            server.close()
+            await server.wait_closed()
+
+
+class TestApiFacMode:
+    """EcowittLocalAPI once the binary protocol has been detected."""
+
+    @staticmethod
+    async def _fac_api(client):
+        from unittest.mock import AsyncMock, patch
+
+        from custom_components.ecowitt_local.api import (
+            PROTOCOL_FAC,
+        )
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+        from custom_components.ecowitt_local.api import EcowittLocalAPI
+
+        api = EcowittLocalAPI("192.0.2.10", "")
+        client.get_version = AsyncMock(return_value={"firmware": "GW1000B_V1.7.8"})
+
+        async def probe():
+            api._fac, api._protocol = client, PROTOCOL_FAC
+            api._fac_info = await client.get_version()
+            return client
+
+        # HTTP is down; the binary probe succeeds.
+        with (
+            patch.object(
+                api, "_make_request", AsyncMock(side_effect=APIConnectionError("down"))
+            ),
+            patch.object(api, "_probe_fac", side_effect=probe),
+        ):
+            assert (await api.get_version())["firmware"] == "GW1000B_V1.7.8"
+        return api
+
+    async def test_fac_mode_skips_http_for_every_read(self):
+        from unittest.mock import AsyncMock, MagicMock
+
+        client = MagicMock()
+        client.get_livedata_info = AsyncMock(return_value={"common_list": []})
+        client.get_sensors_info = AsyncMock(return_value=[{"id": "1"}])
+        client.get_mac = AsyncMock(return_value="00:00:5E:00:53:01")
+        client.close = AsyncMock()
+        api = await self._fac_api(client)
+        api._make_request = AsyncMock(side_effect=AssertionError("no HTTP"))
+
+        assert await api.get_live_data() == {"common_list": []}
+        assert await api.get_sensor_mapping(1) == [{"id": "1"}]
+        assert await api.get_sensor_mapping(2) == []
+        assert (await api.get_version())["firmware"] == "GW1000B_V1.7.8"
+        assert await api.get_network_info() == {"mac": "00:00:5E:00:53:01"}
+        assert await api.get_soil_calibration() == []
+        assert await api.get_lds_config() == []
+        assert await api.get_units() == {}
+
+        await api.close()
+        client.close.assert_awaited_once()
+        assert api.protocol is None  # re-detected if used again
+
+    async def test_fac_read_errors_become_connection_errors(self):
+        from unittest.mock import AsyncMock, MagicMock
+
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+
+        err = FacProtocolError("boom")
+        client = MagicMock()
+        client.get_livedata_info = AsyncMock(side_effect=err)
+        client.get_sensors_info = AsyncMock(side_effect=err)
+        client.get_mac = AsyncMock(side_effect=err)
+        client.close = AsyncMock()
+        api = await self._fac_api(client)
+        for call in (api.get_live_data, api.get_network_info):
+            with pytest.raises(APIConnectionError):
+                await call()
+        with pytest.raises(APIConnectionError):
+            await api.get_sensor_mapping(1)
+        await api.close()
+
+    async def test_fallback_on_first_failed_http_read(self):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from custom_components.ecowitt_local.api import (
+            PROTOCOL_FAC,
+        )
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+        from custom_components.ecowitt_local.api import EcowittLocalAPI
+
+        client = MagicMock()
+        client.get_sensors_info = AsyncMock(return_value=[{"id": "1"}])
+        client.get_mac = AsyncMock(return_value="")
+        client.close = AsyncMock()
+        for call, expected in (
+            (lambda api: api.get_sensor_mapping(1), [{"id": "1"}]),
+            (lambda api: api.get_sensor_mapping(2), []),
+            (lambda api: api.get_network_info(), {}),
+        ):
+            api = EcowittLocalAPI("192.0.2.10", "")
+
+            async def probe(api=api):
+                api._fac, api._protocol = client, PROTOCOL_FAC
+                return client
+
+            with (
+                patch.object(
+                    api, "_make_request", AsyncMock(side_effect=APIConnectionError("x"))
+                ),
+                patch.object(api, "_probe_fac", side_effect=probe),
+            ):
+                assert await call(api) == expected
+            await api.close()
+
+    async def test_failed_probe_is_cached(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        import custom_components.ecowitt_local.api as api_module
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+        from custom_components.ecowitt_local.api import EcowittLocalAPI
+
+        attempts = []
+
+        class DeadClient:
+            def __init__(self, *args, **kwargs):
+                attempts.append(1)
+
+            async def get_version(self):
+                raise OSError("unreachable")
+
+            async def close(self):
+                pass
+
+        monkeypatch.setattr(api_module, "FacClient", DeadClient)
+        api = EcowittLocalAPI("192.0.2.10", "")
+        api._make_request = AsyncMock(side_effect=APIConnectionError("down"))
+        for _ in range(3):
+            with pytest.raises(APIConnectionError):
+                await api.get_network_info()
+            with pytest.raises(APIConnectionError):
+                await api.get_sensor_mapping(1)
+        assert len(attempts) == 1  # not re-probed on every poll
+        await api.close()
+
+    async def test_http_gateway_is_never_probed(self):
+        from unittest.mock import AsyncMock
+
+        from custom_components.ecowitt_local.api import (
+            PROTOCOL_HTTP,
+        )
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+        from custom_components.ecowitt_local.api import EcowittLocalAPI
+
+        api = EcowittLocalAPI("192.0.2.10", "")
+        api._protocol = PROTOCOL_HTTP
+        api._make_request = AsyncMock(side_effect=APIConnectionError("HTTP 500"))
+        api._probe_fac = AsyncMock()
+        with pytest.raises(APIConnectionError):
+            await api.get_live_data()
+        api._probe_fac.assert_not_awaited()
+        await api.close()
+
+
+class TestOptionalFields:
+    """Fields only some sensors or firmwares send."""
+
+    def test_rain_sentinel_is_dropped(self):
+        data = livedata_to_json({"ra_rate": 0xFFFF, "ra_daily": 12})
+        assert [item["id"] for item in data["rain"]] == ["0x10"]
+
+    def test_wh46_particulates_are_reported(self):
+        raw = {
+            "co2": 600,
+            "co2_24h": 610,
+            "co2_temp": 215,
+            "co2_humi": 40,
+            "co2_pm25": 11,
+            "co2_pm25_24h": 12,
+            "co2_pm10": 13,
+            "co2_pm10_24h": 14,
+            "co2_pm1": 5,
+            "co2_pm4": 9,
+        }
+        combo = livedata_to_json(raw)["co2"][0]
+        assert (combo["PM1"], combo["PM4"]) == ("5", "9")
+        assert "PM1_24H" not in combo
+
+    async def test_client_prefers_the_extended_sensor_reply(self, socket_enabled):
+        from custom_components.ecowitt_local.fac_protocol import FacClient
+
+        gateway, server, port = await _serve(
+            {CMD_READ_SENSOR_ID_NEW: SENSOR_ID_NEW_REPLY}
+        )
+        try:
+            client = FacClient("127.0.0.1", port=port, timeout=5)
+            sensors = await client.get_sensors_info()
+            assert any(s["img"] == "wh45" for s in sensors)
+            assert gateway.requests == [CMD_READ_SENSOR_ID_NEW]
+            await client.close()
+        finally:
+            server.close()
+            await server.wait_closed()

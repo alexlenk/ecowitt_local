@@ -94,6 +94,7 @@ class EcowittLocalAPI:
         if self._fac is not None:
             await self._fac.close()
             self._fac = None
+            self._protocol = None  # re-detect if the API is used again
         if self._close_session and self._session:
             await self._session.close()
 
@@ -111,11 +112,6 @@ class EcowittLocalAPI:
     def protocol(self) -> Optional[str]:
         """Return the detected protocol ("http" or "fac"), or None."""
         return self._protocol
-
-    @property
-    def firmware(self) -> str:
-        """Return the gateway firmware string when known."""
-        return str(self._fac_info.get("firmware", ""))
 
     async def _probe_fac(self) -> Optional[FacClient]:
         """Try the binary protocol once and cache the outcome."""
@@ -157,8 +153,6 @@ class EcowittLocalAPI:
         """
         if self._protocol == PROTOCOL_HTTP:
             return None
-        if self._fac is not None:
-            return self._fac
         return await self._probe_fac()
 
     # -- binary protocol reads ------------------------------------------------
@@ -166,8 +160,7 @@ class EcowittLocalAPI:
     async def _fac_livedata(self) -> Dict[str, Any]:
         """Read live data over the binary protocol."""
         client = self._fac
-        if client is None:
-            raise ConnectionError("Binary protocol client not initialised")
+        assert client is not None  # set by _probe_fac before any binary read
         try:
             return await client.get_livedata_info()
         except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
@@ -176,8 +169,7 @@ class EcowittLocalAPI:
     async def _fac_sensors(self) -> List[Dict[str, Any]]:
         """Read the sensor hardware IDs over the binary protocol."""
         client = self._fac
-        if client is None:
-            raise ConnectionError("Binary protocol client not initialised")
+        assert client is not None  # set by _probe_fac before any binary read
         try:
             return await client.get_sensors_info()
         except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
@@ -186,8 +178,7 @@ class EcowittLocalAPI:
     async def _fac_network_info(self) -> Dict[str, Any]:
         """Read the gateway MAC address over the binary protocol."""
         client = self._fac
-        if client is None:
-            raise ConnectionError("Binary protocol client not initialised")
+        assert client is not None  # set by _probe_fac before any binary read
         try:
             mac = await client.get_mac()
         except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
@@ -264,6 +255,11 @@ class EcowittLocalAPI:
 
         try:
             async with self._session.get(url, params=params) as response:
+                # Any HTTP reply, even an error, proves the gateway speaks the
+                # HTTP API (binary-only gateways never answer HTTP at all), so
+                # never probe it for the binary protocol.
+                self._protocol = PROTOCOL_HTTP
+
                 if response.status in (401, 403):
                     # Try to re-authenticate once
                     if not await self.authenticate():
@@ -281,10 +277,6 @@ class EcowittLocalAPI:
                     raise ConnectionError(
                         f"HTTP {response.status}: {await response.text()}"
                     )
-
-                # A 200 proves the gateway speaks the HTTP API; stop probing
-                # for the binary protocol.
-                self._protocol = PROTOCOL_HTTP
 
                 try:
                     # Check content type first

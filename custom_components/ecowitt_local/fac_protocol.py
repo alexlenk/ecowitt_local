@@ -744,8 +744,10 @@ class FacClient:
                     assert self._reader is not None and self._writer is not None
                     self._writer.write(build_frame(command))
                     await self._writer.drain()
-                    reply = await self._read_frame(command)
-                    return reply
+                    # One deadline for the whole reply, however it is chunked.
+                    return await asyncio.wait_for(
+                        self._read_frame(command), timeout=self._timeout
+                    )
                 except (OSError, asyncio.TimeoutError, FacProtocolError) as err:
                     last_error = err
                     _LOGGER.debug(
@@ -762,11 +764,12 @@ class FacClient:
     async def _read_frame(self, command: int) -> bytes:
         """Read frames until one for ``command`` arrives."""
         assert self._reader is not None
-        deadline = self._timeout
         while True:
-            frames = split_frames(self._buffer)
-            for frame in frames:
-                self._buffer = self._buffer[len(frame) :]
+            for frame in split_frames(self._buffer):
+                # Drop the frame and any garbage before it (split_frames may
+                # have skipped some while resynchronising).
+                end = self._buffer.index(frame) + len(frame)
+                self._buffer = self._buffer[end:]
                 got, payload = parse_frame(frame)
                 if got == command:
                     return payload
@@ -775,7 +778,7 @@ class FacClient:
                     got,
                     command,
                 )
-            chunk = await asyncio.wait_for(self._reader.read(4096), timeout=deadline)
+            chunk = await self._reader.read(4096)
             if not chunk:
                 raise FacProtocolError("gateway closed the connection")
             self._buffer += chunk
@@ -813,10 +816,6 @@ class FacClient:
         except FacProtocolError:
             payload = await self.request(CMD_READ_SENSOR_ID)
             return parse_sensor_ids(CMD_READ_SENSOR_ID, payload)
-
-    async def get_rain_totals(self) -> Dict[str, int]:
-        """Return the rain totals block."""
-        return parse_rain(await self.request(CMD_READ_RAINDATA))
 
 
 async def probe(
