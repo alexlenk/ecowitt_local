@@ -5,7 +5,7 @@ targets. The GW1000B (firmware ``GW1000B_V1.7.8``) is one of them: TCP port
 45000 accepts connections but never answers a ``GET``, so the integration's
 ``/get_livedata_info`` call just times out. Such gateways only speak the
 older binary protocol that the vendor's *WS Tool* (``com.dtston.wstool``) and
-*WSView Plus* (``com.ost.wsauser``) Android apps use.
+*WSView Plus* (``com.ost.wsautool``) Android apps use.
 
 This module speaks that protocol and converts its replies into the exact JSON
 shapes the HTTP API returns, so ``coordinator.py`` and ``sensor_mapper.py``
