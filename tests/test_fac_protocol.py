@@ -264,6 +264,23 @@ class TestLivedata:
         assert "wh25" not in data
 
 
+# 0x3C (extended) reply captured after a power cycle: 49 slots instead of the
+# 0x3A command's 31, which is the only way the WH45 in slot 39 shows up.
+SENSOR_ID_NEW_REPLY = bytes.fromhex(
+    "ffff3c015400ffffffffff0001ffffffffff000200a101019a040300a102021f"
+    "0005ffffffff0000060000001000010700000011000108000000120000090000"
+    "001300010a0000001400010b0000001500000c0000001600010d000000170000"
+    "0e00a103031f000fffffffff1f0010ffffffff1f0011ffffffff1f0012ffffff"
+    "ff1f0013ffffffff1f0014ffffffff1f0015ffffffff1f0016ffffffff0f0017"
+    "ffffffff0f0018ffffffff0f0019ffffffff0f001affffffff0f001b00a10404"
+    "0f001c00a1050500011dffffffff0f001e00a106060f001fffffffff0f0020ff"
+    "ffffffff0021ffffffffff0022ffffffffff0023ffffffffff0024ffffffffff"
+    "0025ffffffffff0026ffffffffff002700a107070f0028ffffffffff0029ffff"
+    "ffffff002affffffffff002bffffffffff002cffffffffff002dffffffffff00"
+    "2effffffffff002fffffffffff0030ffffffffff001b"
+)
+
+
 class TestSensorIds:
     """Decoding the sensor hardware-ID list."""
 
@@ -276,6 +293,9 @@ class TestSensorIds:
         assert by_type[2]["id"] == "00A10101"
         assert by_type[2]["img"] == "wh25"
         assert by_type[2]["signal"] == 3
+        # The byte before the signal is not a battery level on this firmware,
+        # so it is not reported at all.
+        assert "batt" not in by_type[2]
 
         # Slot 3 is the WH40 rain gauge; its id is reported by the gateway.
         assert by_type[3]["id"] == "00A10202"
@@ -302,6 +322,8 @@ class TestSensorIds:
         assert by_type[14]["id"] == "00A10303"
         assert by_type[14]["img"] == "wh51"
         assert by_type[14]["channel"] == "1"
+        assert by_type[14]["signal"] == 4
+        assert "batt" not in by_type[14]
 
     def test_parse_sensor_ids_marks_leak_channel(self):
         _, payload = parse_frame(SENSOR_ID_REPLY)
@@ -318,6 +340,28 @@ class TestSensorIds:
 
     def test_parse_sensor_ids_handles_short_payload(self):
         assert parse_sensor_ids(CMD_READ_SENSOR_ID, b"\x02\x00") == []
+
+    def test_parse_sensor_ids_reads_the_extended_reply(self):
+        command, payload = parse_frame(SENSOR_ID_NEW_REPLY)
+        assert command == CMD_READ_SENSOR_ID_NEW
+        records = parse_sensor_ids(CMD_READ_SENSOR_ID_NEW, payload)
+        by_type = {record["type"]: record for record in records}
+
+        # The extended reply reaches slot 39, where the WH45 sits.
+        assert by_type[39]["id"] == "00A10707"
+        assert by_type[39]["img"] == "wh45"
+        assert by_type[39]["name"] == "WH45"
+        assert by_type[39]["signal"] == 0
+
+        # ...and the WH40 in slot 3, which the old reply also carried.
+        assert by_type[3]["id"] == "00A10202"
+        assert by_type[3]["img"] == "wh40"
+        assert by_type[3]["signal"] == 0
+
+        # Every slot from 0 to 48 is present in the payload; absent ones are
+        # reported as FFFFFFFF and must be dropped.
+        assert len(records) == 15
+        assert 48 not in by_type
 
 
 class TestFixedOffsetReplies:

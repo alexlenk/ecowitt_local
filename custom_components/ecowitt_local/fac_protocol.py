@@ -422,14 +422,18 @@ def _slot_channel(slot: int) -> Optional[int]:
 def parse_sensor_ids(command: int, payload: bytes) -> List[Dict[str, Any]]:
     """Decode a ``0x3A``/``0x3C`` payload into ``get_sensors_info`` records.
 
-    Each record is seven bytes: slot, four ID bytes, battery, signal.
+    Each record is seven bytes: slot, four ID bytes, a value, and a signal
+    level. The vendor client reads the last byte as the signal (0-4 bars).
+    The byte before it is not a battery level on this firmware: it changes
+    between consecutive reads and regularly exceeds any 0-5 scale (154 for
+    the gateway's own indoor sensor, 31 for the WH40), so it is not reported
+    rather than published as a wrong percentage.
     """
     records: List[Dict[str, Any]] = []
     i = 0
     while i + 7 <= len(payload):
         slot = payload[i]
         sensor_id = int.from_bytes(payload[i + 1 : i + 5], "big")
-        battery = payload[i + 5]
         signal = payload[i + 6]
         i += 7
 
@@ -441,7 +445,6 @@ def parse_sensor_ids(command: int, payload: bytes) -> List[Dict[str, Any]]:
         record: Dict[str, Any] = {
             "id": f"{sensor_id:08X}",
             "type": slot,
-            "batt": battery,
             "signal": signal,
             "img": img,
         }
