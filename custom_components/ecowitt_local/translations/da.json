@@ -4360,7 +4360,7 @@
         }
       },
       "soil_moisture_battery_voltage": {
-        "name": "Batterispænding i jordfugtighedssensor",
+        "name": "Batterispænding for jordfugtighedssensoren",
         "state_attributes": {
           "hardware_id": {
             "name": "Hardware-ID"
@@ -4406,7 +4406,7 @@
         }
       },
       "soil_moisture_battery_voltage_ch": {
-        "name": "Batterispænding i jordfugtighedssensor på kanal {channel}",
+        "name": "Batterispænding for jordfugtighedssensoren på kanal {channel}",
         "state_attributes": {
           "hardware_id": {
             "name": "Hardware-ID"

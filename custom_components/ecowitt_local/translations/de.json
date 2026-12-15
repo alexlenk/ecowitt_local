@@ -4360,7 +4360,7 @@
         }
       },
       "soil_moisture_battery_voltage": {
-        "name": "Bodenfeuchtigkeit Batteriespannung",
+        "name": "Batteriespannung des Bodenfeuchtesensors",
         "state_attributes": {
           "hardware_id": {
             "name": "Hardware-ID"
@@ -4406,7 +4406,7 @@
         }
       },
       "soil_moisture_battery_voltage_ch": {
-        "name": "Bodenfeuchtigkeit Kanal {channel} Batteriespannung",
+        "name": "Batteriespannung des Bodenfeuchtesensors Kanal {channel}",
         "state_attributes": {
           "hardware_id": {
             "name": "Hardware-ID"
