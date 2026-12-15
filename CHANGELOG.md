@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **GW1000B and other binary-protocol gateways**: some older gateways have no local web UI at all — port 45000 accepts a TCP connection but never answers an HTTP request, so `/get_version` and `/get_livedata_info` time out and setup failed with "Cannot connect to host ...:80". The integration now detects that case and falls back to the gateway's binary ("fac") protocol on the same port, the one the WS Tool and WSView Plus apps use. It reads the firmware version, the live data (indoor/outdoor temperature and humidity, pressure, wind, rain, solar/UV, WH31 channels, WH51 soil, WH55 leak, and the WH45/WH46 CO2 + particulate block) and the sensor hardware IDs, and feeds them through the existing coordinator and sensor mapper unchanged. The TCP connection is reused between polls because these gateways only have a handful of TCP control blocks and otherwise stop accepting connections after a minute of polling. Tested against a GW1000B running firmware `GW1000B_V1.7.8`.
 
+### Changed
+- **Long-term statistics for pressure, CO2, PM1 and PM10 sensors (all gateways)**: these sensors had no state class, so Home Assistant kept no long-term statistics for them. They now use `measurement` like the other numeric sensors. This also applies to HTTP gateways: existing pressure, CO2, PM1 and PM10 sensors start recording long-term statistics after the update.
+
 ## [1.11.4] - 2026-12-07
 
 ### Added

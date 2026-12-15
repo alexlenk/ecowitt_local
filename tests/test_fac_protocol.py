@@ -1004,3 +1004,51 @@ class TestOptionalFields:
         finally:
             server.close()
             await server.wait_closed()
+
+
+def _co2_block(temp: bytes) -> bytes:
+    """A 0x70 WH45 item: temp, humidity, PM10/PM2.5 (+24h), CO2 (+24h), battery."""
+    return bytes([0x70]) + temp + bytes.fromhex("2c00190016001300100254024906")
+
+
+class TestNegativeTemperatures:
+    """Temperatures are signed 16-bit; 0x7FFF means "no reading"."""
+
+    def test_reviewer_reproducer(self):
+        raw = parse_livedata(bytes([0x02, 0xFF, 0xF6, 0x1A, 0xFF, 0xCB]))
+        data = livedata_to_json(raw)
+        assert data["common_list"] == [{"id": "0x02", "val": "-1", "unit": "C"}]
+        assert data["ch_aisle"][0]["temp"] == "-5.3"
+
+    @pytest.mark.parametrize("item_id", [0x02, 0x03, 0x04, 0x05])
+    def test_common_list_temperature_is_signed(self, item_id):
+        data = livedata_to_json(parse_livedata(bytes([item_id, 0xFF, 0xF6])))
+        assert data["common_list"] == [
+            {"id": f"0x{item_id:02X}", "val": "-1", "unit": "C"}
+        ]
+
+    def test_indoor_temperature_is_signed(self):
+        data = livedata_to_json(parse_livedata(bytes([0x01, 0xFF, 0xF6])))
+        assert data["wh25"][0]["intemp"] == "-1"
+
+    @pytest.mark.parametrize("ch", range(1, 9))
+    def test_wh31_temperature_is_signed(self, ch):
+        data = livedata_to_json(parse_livedata(bytes([0x19 + ch, 0xFF, 0xCB])))
+        assert data["ch_aisle"] == [{"channel": str(ch), "unit": "C", "temp": "-5.3"}]
+
+    def test_co2_temperature_is_signed(self):
+        raw = parse_livedata(_co2_block(b"\xff\xe2"))
+        assert raw["co2_temp"] == -30
+        assert raw["co2"] == 596  # rest of the block still lines up
+        assert livedata_to_json(raw)["co2"][0]["temp"] == "-3"
+
+    def test_0x7fff_stays_no_reading(self):
+        payload = bytes(
+            [0x01, 0x7F, 0xFF, 0x02, 0x7F, 0xFF, 0x1A, 0x7F, 0xFF, 0x22, 40]
+        ) + _co2_block(b"\x7f\xff")
+        data = livedata_to_json(parse_livedata(payload))
+        assert data["common_list"] == []
+        assert "wh25" not in data
+        assert data["ch_aisle"] == [{"channel": "1", "unit": "C", "humidity": "40%"}]
+        assert "temp" not in data["co2"][0]
+        assert data["co2"][0]["CO2"] == "596"

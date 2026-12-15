@@ -226,6 +226,11 @@ for _ch in range(8):
     _TLV[0x1A + _ch] = (f"temp{_ch + 1}", 2)
     _TLV[0x22 + _ch] = (f"humi{_ch + 1}", 1)
     _TLV[0x72 + _ch] = (f"leaf{_ch + 1}", 1)
+
+# Temperatures are signed 16-bit (spec types them ``short``); 0x7FFF is "no reading".
+_SIGNED = {"intemp", "outtemp", "dewpoint", "windchill", "heatindex"} | {
+    f"temp{ch}" for ch in range(1, 9)
+}
 for _ch, _sid in enumerate(
     [
         0x2C,
@@ -295,7 +300,7 @@ def _decode_co2(block: bytes) -> Dict[str, int]:
     then (WH46 only) PM1.0/PM4.0 with their averages, then battery.
     """
     values = {
-        "co2_temp": int.from_bytes(block[0:2], "big"),
+        "co2_temp": int.from_bytes(block[0:2], "big", signed=True),
         "co2_humi": block[2],
         "co2_pm10": int.from_bytes(block[3:5], "big"),
         "co2_pm10_24h": int.from_bytes(block[5:7], "big"),
@@ -346,7 +351,9 @@ def parse_livedata(payload: bytes) -> Dict[str, int]:
         if name in ("co2_raw", "co2_wh46_raw"):
             values.update(_decode_co2(payload[i + 1 : i + 1 + width]))
         else:
-            values[name] = int.from_bytes(payload[i + 1 : i + 1 + width], "big")
+            values[name] = int.from_bytes(
+                payload[i + 1 : i + 1 + width], "big", signed=name in _SIGNED
+            )
         i += 1 + width
     return values
 
@@ -598,7 +605,7 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
             continue
         # One dict per channel, the shape the HTTP get_livedata_info uses.
         item: Dict[str, Any] = {"channel": str(ch), "unit": "C"}
-        if temp is not None:
+        if temp is not None and temp != INVALID_TEMP:
             item["temp"] = f"{temp / 10:g}"
         if humi is not None and humi != INVALID_U8:
             item["humidity"] = f"{humi}%"
@@ -630,7 +637,6 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
     co2: List[Dict[str, Any]] = []
     if "co2" in raw:
         combo: Dict[str, Any] = {
-            "temp": f"{raw['co2_temp'] / 10:g}",
             "unit": "C",
             "humidity": f"{raw['co2_humi']}%",
             "PM25": f"{raw['co2_pm25'] / 10:g}",
@@ -641,6 +647,8 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
             "CO2_24H": str(raw["co2_24h"]),
             "battery": str(raw.get("co2_batt", "")),
         }
+        if raw["co2_temp"] != INVALID_TEMP:
+            combo["temp"] = f"{raw['co2_temp'] / 10:g}"
         for field, key in (
             ("co2_pm1", "PM1"),
             ("co2_pm1_24h", "PM1_24H"),
