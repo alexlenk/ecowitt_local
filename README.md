@@ -51,10 +51,26 @@ To find your gateway's IP address, check your router's connected devices list. T
 | Gateway | Supported |
 |---|---|
 | GW1000 | ✅ |
+| GW1000B | ✅ (binary protocol — see below) |
 | GW1100 / GW1100A | ✅ |
 | GW1200 | ✅ |
 | GW2000 / GW2000A | ✅ |
 | GW3000 | ✅ |
+
+### Gateways without a web UI (binary protocol)
+
+Some older gateways — for example the **GW1000B** on firmware `GW1000B_V1.7.8` —
+never got the local web UI. Their port 45000 accepts a TCP connection but never
+answers an HTTP `GET`, so the endpoints below simply time out.
+
+For those, the integration detects the failure and falls back to the gateway's
+binary protocol on the same port (the one the *WS Tool* and *WSView Plus* apps
+use). It reads the firmware version, the live data, and the sensor hardware IDs,
+then feeds them through the same code path as the HTTP API. No extra
+configuration is needed — just enter the IP address as usual.
+
+The connection is kept open between polls: these gateways have a very small TCP
+stack and wedge after a handful of short-lived connections.
 
 ### Gateways that are NOT supported
 

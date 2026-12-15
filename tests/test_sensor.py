@@ -304,6 +304,34 @@ async def test_sensor_state_class_measurement(mock_coordinator):
     assert sensor.state_class == SensorStateClass.MEASUREMENT
 
 
+@pytest.mark.parametrize(
+    ("sensor_key", "device_class", "value"),
+    [
+        ("baromrelin", "atmospheric_pressure", 1013.2),
+        ("co2", "carbon_dioxide", 596),
+        ("pm10_co2", "pm10", 2.5),
+        ("pm1_co2", "pm1", 0.5),
+    ],
+)
+async def test_sensor_state_class_for_air_sensors(
+    mock_coordinator, sensor_key, device_class, value
+):
+    """Pressure, CO2 and particulate sensors keep long-term statistics."""
+    sensor = EcowittLocalSensor(
+        coordinator=mock_coordinator,
+        entity_id=f"sensor.test_{sensor_key}",
+        sensor_info={
+            "sensor_key": sensor_key,
+            "category": "sensor",
+            "name": sensor_key,
+            "state": value,
+            "device_class": device_class,
+        },
+    )
+
+    assert sensor.state_class == SensorStateClass.MEASUREMENT
+
+
 @pytest.mark.asyncio
 async def test_sensor_state_class_total_increasing(mock_coordinator):
     """Test state class assignment for total sensors using state_class from sensor_info."""

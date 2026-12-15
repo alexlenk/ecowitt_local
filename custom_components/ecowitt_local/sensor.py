@@ -231,6 +231,10 @@ class EcowittLocalSensor(
                 "irradiance",
                 "pm25",
                 "moisture",
+                "atmospheric_pressure",
+                "carbon_dioxide",
+                "pm1",
+                "pm10",
             ):
                 self._attr_state_class = SensorStateClass.MEASUREMENT
 
