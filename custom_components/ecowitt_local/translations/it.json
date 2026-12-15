@@ -4359,6 +4359,98 @@
           }
         }
       },
+      "soil_moisture_battery_voltage": {
+        "name": "Tensione della batteria del sensore di umidità del suolo",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "ID hardware"
+          },
+          "channel": {
+            "name": "Canale"
+          },
+          "device_model": {
+            "name": "Modello del dispositivo"
+          },
+          "battery_level": {
+            "name": "Livello della batteria"
+          },
+          "signal_strength": {
+            "name": "Intensità del segnale"
+          },
+          "sensor_key": {
+            "name": "Chiave del sensore"
+          },
+          "category": {
+            "name": "Categoria",
+            "state": {
+              "sensor": "Sensore",
+              "battery": "Batteria",
+              "system": "Sistema",
+              "diagnostic": "Diagnostica",
+              "binary": "Sensore binario"
+            }
+          },
+          "sensor_type": {
+            "name": "Tipo di sensore",
+            "state": {
+              "sensor": "Sensore",
+              "battery": "Batteria",
+              "system": "Sistema",
+              "diagnostic": "Diagnostica",
+              "binary": "Sensore binario"
+            }
+          },
+          "raw_value": {
+            "name": "Valore grezzo"
+          }
+        }
+      },
+      "soil_moisture_battery_voltage_ch": {
+        "name": "Tensione della batteria del sensore di umidità del suolo canale {channel}",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "ID hardware"
+          },
+          "channel": {
+            "name": "Canale"
+          },
+          "device_model": {
+            "name": "Modello del dispositivo"
+          },
+          "battery_level": {
+            "name": "Livello della batteria"
+          },
+          "signal_strength": {
+            "name": "Intensità del segnale"
+          },
+          "sensor_key": {
+            "name": "Chiave del sensore"
+          },
+          "category": {
+            "name": "Categoria",
+            "state": {
+              "sensor": "Sensore",
+              "battery": "Batteria",
+              "system": "Sistema",
+              "diagnostic": "Diagnostica",
+              "binary": "Sensore binario"
+            }
+          },
+          "sensor_type": {
+            "name": "Tipo di sensore",
+            "state": {
+              "sensor": "Sensore",
+              "battery": "Batteria",
+              "system": "Sistema",
+              "diagnostic": "Diagnostica",
+              "binary": "Sensore binario"
+            }
+          },
+          "raw_value": {
+            "name": "Valore grezzo"
+          }
+        }
+      },
       "soil_temperature": {
         "name": "Temperatura del suolo",
         "state_attributes": {

@@ -4359,6 +4359,98 @@
           }
         }
       },
+      "soil_moisture_battery_voltage": {
+        "name": "Soil Moisture Battery Voltage",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "Hardware ID"
+          },
+          "channel": {
+            "name": "Channel"
+          },
+          "device_model": {
+            "name": "Device Model"
+          },
+          "battery_level": {
+            "name": "Battery Level"
+          },
+          "signal_strength": {
+            "name": "Signal Strength"
+          },
+          "sensor_key": {
+            "name": "Sensor Key"
+          },
+          "category": {
+            "name": "Category",
+            "state": {
+              "sensor": "Sensor",
+              "battery": "Battery",
+              "system": "System",
+              "diagnostic": "Diagnostic",
+              "binary": "Binary Sensor"
+            }
+          },
+          "sensor_type": {
+            "name": "Sensor Type",
+            "state": {
+              "sensor": "Sensor",
+              "battery": "Battery",
+              "system": "System",
+              "diagnostic": "Diagnostic",
+              "binary": "Binary Sensor"
+            }
+          },
+          "raw_value": {
+            "name": "Raw Value"
+          }
+        }
+      },
+      "soil_moisture_battery_voltage_ch": {
+        "name": "Soil Moisture Battery Voltage CH{channel}",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "Hardware ID"
+          },
+          "channel": {
+            "name": "Channel"
+          },
+          "device_model": {
+            "name": "Device Model"
+          },
+          "battery_level": {
+            "name": "Battery Level"
+          },
+          "signal_strength": {
+            "name": "Signal Strength"
+          },
+          "sensor_key": {
+            "name": "Sensor Key"
+          },
+          "category": {
+            "name": "Category",
+            "state": {
+              "sensor": "Sensor",
+              "battery": "Battery",
+              "system": "System",
+              "diagnostic": "Diagnostic",
+              "binary": "Binary Sensor"
+            }
+          },
+          "sensor_type": {
+            "name": "Sensor Type",
+            "state": {
+              "sensor": "Sensor",
+              "battery": "Battery",
+              "system": "System",
+              "diagnostic": "Diagnostic",
+              "binary": "Binary Sensor"
+            }
+          },
+          "raw_value": {
+            "name": "Raw Value"
+          }
+        }
+      },
       "soil_temperature": {
         "name": "Soil Temperature",
         "state_attributes": {

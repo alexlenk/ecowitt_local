@@ -4359,6 +4359,98 @@
           }
         }
       },
+      "soil_moisture_battery_voltage": {
+        "name": "Bodenfeuchtigkeit Batteriespannung",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "Hardware-ID"
+          },
+          "channel": {
+            "name": "Kanal"
+          },
+          "device_model": {
+            "name": "Gerätemodell"
+          },
+          "battery_level": {
+            "name": "Batteriestand"
+          },
+          "signal_strength": {
+            "name": "Signalstärke"
+          },
+          "sensor_key": {
+            "name": "Sensorschlüssel"
+          },
+          "category": {
+            "name": "Kategorie",
+            "state": {
+              "sensor": "Messsensor",
+              "battery": "Batterie",
+              "system": "System",
+              "diagnostic": "Diagnose",
+              "binary": "Binärsensor"
+            }
+          },
+          "sensor_type": {
+            "name": "Sensortyp",
+            "state": {
+              "sensor": "Messsensor",
+              "battery": "Batterie",
+              "system": "System",
+              "diagnostic": "Diagnose",
+              "binary": "Binärsensor"
+            }
+          },
+          "raw_value": {
+            "name": "Rohwert"
+          }
+        }
+      },
+      "soil_moisture_battery_voltage_ch": {
+        "name": "Bodenfeuchtigkeit Kanal {channel} Batteriespannung",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "Hardware-ID"
+          },
+          "channel": {
+            "name": "Kanal"
+          },
+          "device_model": {
+            "name": "Gerätemodell"
+          },
+          "battery_level": {
+            "name": "Batteriestand"
+          },
+          "signal_strength": {
+            "name": "Signalstärke"
+          },
+          "sensor_key": {
+            "name": "Sensorschlüssel"
+          },
+          "category": {
+            "name": "Kategorie",
+            "state": {
+              "sensor": "Messsensor",
+              "battery": "Batterie",
+              "system": "System",
+              "diagnostic": "Diagnose",
+              "binary": "Binärsensor"
+            }
+          },
+          "sensor_type": {
+            "name": "Sensortyp",
+            "state": {
+              "sensor": "Messsensor",
+              "battery": "Batterie",
+              "system": "System",
+              "diagnostic": "Diagnose",
+              "binary": "Binärsensor"
+            }
+          },
+          "raw_value": {
+            "name": "Rohwert"
+          }
+        }
+      },
       "soil_temperature": {
         "name": "Bodentemperatur",
         "state_attributes": {

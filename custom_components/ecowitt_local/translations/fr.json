@@ -4359,6 +4359,98 @@
           }
         }
       },
+      "soil_moisture_battery_voltage": {
+        "name": "Tension de la batterie du capteur d’humidité du sol",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "Identifiant matériel"
+          },
+          "channel": {
+            "name": "Canal"
+          },
+          "device_model": {
+            "name": "Modèle de l’appareil"
+          },
+          "battery_level": {
+            "name": "Niveau de batterie"
+          },
+          "signal_strength": {
+            "name": "Puissance du signal"
+          },
+          "sensor_key": {
+            "name": "Clé du capteur"
+          },
+          "category": {
+            "name": "Catégorie",
+            "state": {
+              "sensor": "Capteur",
+              "battery": "Batterie",
+              "system": "Système",
+              "diagnostic": "Diagnostic",
+              "binary": "Capteur binaire"
+            }
+          },
+          "sensor_type": {
+            "name": "Type de capteur",
+            "state": {
+              "sensor": "Capteur",
+              "battery": "Batterie",
+              "system": "Système",
+              "diagnostic": "Diagnostic",
+              "binary": "Capteur binaire"
+            }
+          },
+          "raw_value": {
+            "name": "Valeur brute"
+          }
+        }
+      },
+      "soil_moisture_battery_voltage_ch": {
+        "name": "Tension de la batterie du capteur d’humidité du sol du canal {channel}",
+        "state_attributes": {
+          "hardware_id": {
+            "name": "Identifiant matériel"
+          },
+          "channel": {
+            "name": "Canal"
+          },
+          "device_model": {
+            "name": "Modèle de l’appareil"
+          },
+          "battery_level": {
+            "name": "Niveau de batterie"
+          },
+          "signal_strength": {
+            "name": "Puissance du signal"
+          },
+          "sensor_key": {
+            "name": "Clé du capteur"
+          },
+          "category": {
+            "name": "Catégorie",
+            "state": {
+              "sensor": "Capteur",
+              "battery": "Batterie",
+              "system": "Système",
+              "diagnostic": "Diagnostic",
+              "binary": "Capteur binaire"
+            }
+          },
+          "sensor_type": {
+            "name": "Type de capteur",
+            "state": {
+              "sensor": "Capteur",
+              "battery": "Batterie",
+              "system": "Système",
+              "diagnostic": "Diagnostic",
+              "binary": "Capteur binaire"
+            }
+          },
+          "raw_value": {
+            "name": "Valeur brute"
+          }
+        }
+      },
       "soil_temperature": {
         "name": "Température du sol",
         "state_attributes": {
