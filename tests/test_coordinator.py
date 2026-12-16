@@ -2485,6 +2485,55 @@ async def test_coordinator_rain_prefers_stronger_signal_over_static_priority(
 
 
 @pytest.mark.asyncio
+async def test_coordinator_rain_breaks_signal_tie_on_rssi(coordinator):
+    """Test that equal signal bars are broken on RSSI, not model priority (issue #302).
+
+    A neighbor's WH69 received at -97 dBm can show the same 0-4 signal bars as
+    a local WH40 at -63 dBm. The stronger RSSI must win the rain block.
+    """
+    coordinator.sensor_mapper.update_mapping(
+        [
+            {
+                "id": "AABBCC",
+                "img": "wh69",
+                "type": "1",
+                "name": "WH69",
+                "batt": "0",
+                "signal": "4",
+                "rssi": "-97",
+            },
+            {
+                "id": "D1E2",
+                "img": "wh40",
+                "type": "3",
+                "name": "Rain",
+                "batt": "5",
+                "signal": "4",
+                "rssi": "-63",
+            },
+        ]
+    )
+    coordinator._include_inactive = True
+
+    raw_data = {
+        "rain": [{"id": "0x13", "val": "33.3 mm", "battery": "5"}],
+    }
+    processed = await coordinator._process_live_data(raw_data)
+    sensors = processed["sensors"]
+
+    assert any(
+        sensors[k].get("sensor_key") == "wh40batt"
+        and sensors[k].get("hardware_id") == "D1E2"
+        for k in sensors
+    ), "WH40 with the stronger RSSI should win the rain block"
+    assert not any(
+        sensors[k].get("sensor_key") == "0x13"
+        and sensors[k].get("hardware_id") == "AABBCC"
+        for k in sensors
+    ), "rain data must not be filed under the weaker WH69"
+
+
+@pytest.mark.asyncio
 async def test_coordinator_rain_falls_back_to_priority_on_unparseable_signal(
     coordinator,
 ):

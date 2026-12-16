@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.1] - 2026-12-16
+
+### Fixed
+- **WH40 rain filed under a neighbor's WH69**: when more than one tipping-bucket rain device (WN20, WH69, WH40) is registered on the gateway, the `rain` block goes to the one with the strongest signal. That comparison used only the 0-4 signal bars, so a neighbor's WH69 received at -97 dBm could tie a local WH40 at -63 dBm and win on model priority, leaving the WH40 unavailable. Ties on signal bars are now broken on the raw RSSI (dBm) before falling back to the WN20 > WH69 > WH40 order (#302).
+
+### Changed
+- CI now fails when test coverage drops below 100% (`fail_under = 100` in `pyproject.toml`); before, a drop only showed up in the advisory Codecov check (#303).
+
 ## [1.12.0] - 2026-12-15
 
 ### Added
