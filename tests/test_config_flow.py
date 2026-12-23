@@ -295,7 +295,11 @@ async def test_reconfigure_flow_updates_host(
     """Test the reconfigure flow updates the host on the same entry."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        data={CONF_HOST: "192.168.1.100", CONF_PASSWORD: "test_password"},
+        data={
+            CONF_HOST: "192.168.1.100",
+            CONF_PASSWORD: "test_password",
+            "http_gateway": True,
+        },
         entry_id="reconfigure_entry_id",
         unique_id="GW1100A_192.168.1.100",
         title="Ecowitt Gateway (192.168.1.100)",
@@ -332,6 +336,8 @@ async def test_reconfigure_flow_updates_host(
     updated_entry = hass.config_entries.async_get_entry("reconfigure_entry_id")
     assert updated_entry is not None
     assert updated_entry.data[CONF_HOST] == "192.168.1.200"
+    # The new host may be another gateway: its protocol is detected again.
+    assert "http_gateway" not in updated_entry.data
     assert updated_entry.unique_id == "GW1100A_192.168.1.200"
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 

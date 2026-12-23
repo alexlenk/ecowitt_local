@@ -513,7 +513,7 @@ _HEX_UNITS: Dict[int, str] = {
     0x0B: "m/s",
     0x0C: "m/s",
     0x19: "m/s",
-    0x15: "W/m2",
+    0x15: "Lux",
     0x16: "µW/m²",
 }
 
@@ -567,7 +567,9 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
     add(0x0B, _scaled(raw.get("ws", INVALID_U16), INVALID_U16), "m/s")
     add(0x0C, _scaled(raw.get("wg", INVALID_U16), INVALID_U16), "m/s")
     add(0x19, _scaled(raw.get("daywindmax", INVALID_U16), INVALID_U16), "m/s")
-    add(0x15, _scaled(raw.get("sr", INVALID_U16), INVALID_U16), "W/m2")
+    # The binary protocol always reports light in 0.1 lux, whatever solar unit
+    # is set on the gateway.
+    add(0x15, _scaled(raw.get("sr", INVALID_U16), INVALID_U16), "Lux")
     add(0x16, _scaled(raw.get("uv", INVALID_U16), INVALID_U16), "µW/m²")
     uvi = raw.get("uvi", INVALID_U8)
     if uvi != INVALID_U8:
