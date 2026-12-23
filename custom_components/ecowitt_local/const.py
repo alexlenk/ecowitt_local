@@ -13,6 +13,8 @@ CONF_PASSWORD: Final = "password"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
 CONF_MAPPING_INTERVAL: Final = "mapping_interval"
 CONF_INCLUDE_INACTIVE: Final = "include_inactive"
+# Set by the integration, not the user: the gateway has answered HTTP before.
+CONF_HTTP_GATEWAY: Final = "http_gateway"
 
 # Default values
 DEFAULT_SCAN_INTERVAL: Final = 60  # seconds

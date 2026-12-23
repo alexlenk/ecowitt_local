@@ -20,6 +20,7 @@ from .api import (
 from .api import ConnectionError as APIConnectionError
 from .api import EcowittLocalAPI, EcowittLocalAPIError
 from .const import (
+    CONF_HTTP_GATEWAY,
     CONF_INCLUDE_INACTIVE,
     CONF_MAPPING_INTERVAL,
     CONF_SCAN_INTERVAL,
@@ -256,11 +257,15 @@ class ConfigFlow(config_entries.ConfigFlow):
                         ):
                             return self.async_abort(reason="already_configured")
 
+                # The new address may be a different gateway, so detect its
+                # protocol again.
+                data = {**reconfigure_entry.data, **user_input}
+                data.pop(CONF_HTTP_GATEWAY, None)
                 self.hass.config_entries.async_update_entry(
                     reconfigure_entry,
                     unique_id=new_unique_id,
                     title=info["title"],
-                    data={**reconfigure_entry.data, **user_input},
+                    data=data,
                 )
                 await self.hass.config_entries.async_reload(reconfigure_entry.entry_id)
                 return self.async_abort(reason="reconfigure_successful")

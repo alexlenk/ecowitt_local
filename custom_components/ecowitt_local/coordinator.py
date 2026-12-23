@@ -23,6 +23,7 @@ from .api import EcowittLocalAPI
 from .const import (
     BATTERY_SENSORS,
     BINARY_SENSORS,
+    CONF_HTTP_GATEWAY,
     CONF_INCLUDE_INACTIVE,
     CONF_MAPPING_INTERVAL,
     CONF_SCAN_INTERVAL,
@@ -95,6 +96,7 @@ class EcowittLocalDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         self.api = EcowittLocalAPI(
             host=config_entry.data[CONF_HOST],
             password=config_entry.data.get(CONF_PASSWORD, ""),
+            http_only=config_entry.data.get(CONF_HTTP_GATEWAY, False),
         )
         self.sensor_mapper = SensorMapper()
         self._gateway_info: Dict[str, Any] = {}

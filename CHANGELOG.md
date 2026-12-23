@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.2] - 2026-12-23
+
+### Fixed
+- **HTTP gateways no longer get stuck on the binary protocol after a restart**: since v1.12.0, one failed HTTP request during startup could switch a gateway such as the GW1100A to the binary ("fac") protocol until the integration was reloaded. That protocol reports different hardware IDs, so all sensor entities became unavailable and a second set appeared. Once a gateway has answered over HTTP, the integration now remembers it across restarts and never falls back to the binary protocol. GW1100, GW1200, GW2000 and GW3000 models never fall back at all. "Reconfigure" detects the protocol again. Thanks to @dMopp for the report and analysis (issue #308).
+- **Solar readings over the binary protocol have the right unit**: gateways such as the GW1000B send the light level in lux, but it was labelled W/m². The existing Solar Radiation entity now shows Solar Illuminance in lx (its entity ID stays the same), and a separate Solar Radiation entity gives the W/m² value, as on HTTP gateways set to lux (issue #308).
+
 ## [1.12.1] - 2026-12-16
 
 ### Fixed

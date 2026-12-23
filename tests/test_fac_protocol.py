@@ -563,6 +563,50 @@ class TestApiFallback:
             server.close()
             await server.wait_closed()
 
+    async def test_http_model_does_not_switch_to_fac(self, socket_enabled, monkeypatch):
+        """A GW1100A answers fac too, but a failed HTTP request is temporary (#308)."""
+        import custom_components.ecowitt_local.api as api_module
+        from custom_components.ecowitt_local.api import (
+            PROTOCOL_HTTP,
+        )
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+        from custom_components.ecowitt_local.api import EcowittLocalAPI
+
+        text = b"GW1100A_V2.4.6"
+        gateway, server, port = await _serve(
+            {CMD_READ_VERSION: build_frame(CMD_READ_VERSION, bytes([len(text)]) + text)}
+        )
+        monkeypatch.setattr(api_module, "FAC_PORT", port)
+        api = EcowittLocalAPI("127.0.0.1", "")
+        try:
+            with pytest.raises(APIConnectionError):
+                await api.get_live_data()
+            assert api.protocol == PROTOCOL_HTTP
+            assert api._fac is None
+        finally:
+            await api.close()
+            server.close()
+            await server.wait_closed()
+
+    async def test_http_only_never_probes_fac(self):
+        """An entry that has spoken HTTP before stays on HTTP (#308)."""
+        from unittest.mock import AsyncMock
+
+        from custom_components.ecowitt_local.api import (
+            ConnectionError as APIConnectionError,
+        )
+        from custom_components.ecowitt_local.api import EcowittLocalAPI
+
+        api = EcowittLocalAPI("192.0.2.10", "", http_only=True)
+        api._make_request = AsyncMock(side_effect=APIConnectionError("timeout"))
+        api._probe_fac = AsyncMock()
+        with pytest.raises(APIConnectionError):
+            await api.get_live_data()
+        api._probe_fac.assert_not_awaited()
+        await api.close()
+
     async def test_api_reports_connection_error_when_both_fail(
         self, socket_enabled, monkeypatch
     ):
@@ -813,6 +857,7 @@ class TestApiFacMode:
 
         raw = parse_livedata(parse_frame(LIVEDATA_REPLY)[1])
         raw["leak1"] = 1  # WH55 channel 1 reports water
+        raw["sr"] = 100000  # 0.1 lux steps
         client = MagicMock()
         client.get_livedata_info = AsyncMock(return_value=livedata_to_json(raw))
         client.get_sensors_info = AsyncMock(
@@ -850,6 +895,13 @@ class TestApiFacMode:
         assert entity("humidity1", "00000010")["state"] == 53
         # The WH55 leak sensor reads the live leak state.
         assert entity("leak_ch1", "00A10404")["state"] == 1
+        # Light is in lux, with the W/m² value derived from it (#308).
+        solar = {
+            s["sensor_key"]: (float(s["state"]), s["unit_of_measurement"])
+            for s in sensors
+            if s["sensor_key"] in ("0x15", "0x15_wm2")
+        }
+        assert solar == {"0x15": (10000.0, "lx"), "0x15_wm2": (78.9, "W/m²")}
         # Particulates arrive in 0.1 ug/m3 steps.
         assert entity("pm10_co2", "00A10707")["state"] == 2.5
         assert entity("pm25_co2", "00A10707")["state"] == 1.9

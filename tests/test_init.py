@@ -25,6 +25,36 @@ async def test_setup_entry_success(hass: HomeAssistant, setup_integration):
     assert coordinator.config_entry == config_entry
 
 
+@pytest.mark.parametrize(("protocol", "expected"), [("http", True), ("fac", None)])
+async def test_setup_remembers_http_gateway(
+    hass: HomeAssistant,
+    mock_config_entry,
+    mock_ecowitt_api,
+    mock_live_data,
+    mock_sensor_mapping,
+    mock_gateway_version,
+    protocol,
+    expected,
+):
+    """A gateway that answered HTTP is pinned to HTTP on the next start (#308)."""
+    mock_ecowitt_api.protocol = protocol
+    mock_ecowitt_api.get_version.return_value = mock_gateway_version
+    mock_ecowitt_api.get_live_data.return_value = mock_live_data
+    mock_ecowitt_api.get_all_sensor_mappings.return_value = mock_sensor_mapping
+    mock_config_entry.add_to_hass(hass)
+
+    with patch(
+        "custom_components.ecowitt_local.coordinator.EcowittLocalAPI",
+        return_value=mock_ecowitt_api,
+    ) as api_class:
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        assert api_class.call_args.kwargs["http_only"] is False
+        assert mock_config_entry.data.get("http_gateway") is expected
+
+        assert await hass.config_entries.async_reload(mock_config_entry.entry_id)
+        assert api_class.call_args.kwargs["http_only"] is bool(expected)
+
+
 async def test_setup_entry_connection_error(
     hass: HomeAssistant, mock_config_entry, mock_ecowitt_api
 ):

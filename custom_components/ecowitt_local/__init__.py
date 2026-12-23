@@ -14,8 +14,14 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.translation import async_get_translations
 
-from .api import EcowittLocalAPI
-from .const import DOMAIN, GATEWAY_SENSORS, SERVICE_REFRESH_MAPPING, SERVICE_UPDATE_DATA
+from .api import PROTOCOL_HTTP, EcowittLocalAPI
+from .const import (
+    CONF_HTTP_GATEWAY,
+    DOMAIN,
+    GATEWAY_SENSORS,
+    SERVICE_REFRESH_MAPPING,
+    SERVICE_UPDATE_DATA,
+)
 from .coordinator import EcowittLocalDataUpdateCoordinator
 from .device_compat import (
     async_get_device_by_identifier,
@@ -56,6 +62,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Fetch initial data here — ConfigEntryNotReady must be raised before
     # async_forward_entry_setups, not inside a forwarded platform.
     await coordinator.async_config_entry_first_refresh()
+
+    # Remember that this gateway speaks HTTP: after a restart, one failed request
+    # must not switch it to the binary protocol, whose hardware IDs differ
+    # (issue #308).
+    if coordinator.api.protocol == PROTOCOL_HTTP and not entry.data.get(
+        CONF_HTTP_GATEWAY
+    ):
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_HTTP_GATEWAY: True}
+        )
 
     # Store coordinator
     hass.data.setdefault(DOMAIN, {})

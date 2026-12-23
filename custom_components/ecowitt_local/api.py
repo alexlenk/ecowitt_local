@@ -23,6 +23,9 @@ DEFAULT_TIMEOUT = 30
 FAC_PROBE_TIMEOUT = 5
 PROTOCOL_HTTP = "http"
 PROTOCOL_FAC = "fac"
+# These models answer the binary protocol too, but always have the HTTP API,
+# so a failed HTTP request on them is only a temporary problem (issue #308).
+HTTP_MODELS = ("GW1100", "GW1200", "GW2000", "GW3000")
 # How long to wait before probing an unreachable gateway again.
 FAC_PROBE_RETRY_SECONDS = 300
 
@@ -53,6 +56,8 @@ class EcowittLocalAPI:
         host: IP address or hostname of Ecowitt device
         password: Optional password for authentication
         session: Optional aiohttp session
+        http_only: The gateway is known to speak HTTP, so never fall back to
+            the binary protocol
 
     Raises:
         AuthenticationError: Invalid credentials
@@ -65,6 +70,7 @@ class EcowittLocalAPI:
         host: str,
         password: str = "",
         session: Optional[ClientSession] = None,
+        http_only: bool = False,
     ) -> None:
         """Initialize the API client."""
         self._host = host.strip()
@@ -75,7 +81,7 @@ class EcowittLocalAPI:
         self._base_url = f"http://{self._host}"
         self._sensor_pages: Optional[int] = None
         # Protocol is detected lazily on first use; None means "not yet known".
-        self._protocol: Optional[str] = None
+        self._protocol: Optional[str] = PROTOCOL_HTTP if http_only else None
         self._fac: Optional[FacClient] = None
         self._fac_info: Dict[str, Any] = {}
         # Monotonic time of the last failed binary probe, so an unreachable
@@ -131,6 +137,12 @@ class EcowittLocalAPI:
             )
             await client.close()
             self._fac_probe_failed_at = now
+            return None
+
+        if str(info.get("firmware") or "").upper().startswith(HTTP_MODELS):
+            _LOGGER.debug("%s is an HTTP gateway, not using fac", self._host)
+            await client.close()
+            self._protocol = PROTOCOL_HTTP
             return None
 
         self._fac = client
@@ -292,8 +304,8 @@ class EcowittLocalAPI:
                         try:
                             import json
 
-                            response_data = json.loads(text_content)
-                            return response_data
+                            text_data: Dict[str, Any] = json.loads(text_content)
+                            return text_data
                         except json.JSONDecodeError:
                             # If it's not valid JSON, check if it looks like JSON-ish content
                             if text_content.strip().startswith(
@@ -308,8 +320,10 @@ class EcowittLocalAPI:
                                 )
                     else:
                         # Unknown content type, try JSON parsing anyway (skip content-type check)
-                        response_data = await response.json(content_type=None)
-                        return response_data
+                        other_data: Dict[str, Any] = await response.json(
+                            content_type=None
+                        )
+                        return other_data
 
                 except DataError:
                     # Re-raise DataError as-is
