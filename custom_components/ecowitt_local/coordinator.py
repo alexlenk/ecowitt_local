@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Set
@@ -429,6 +430,28 @@ class EcowittLocalDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                         _LOGGER.debug(
                             "Added rain battery: %s = %s%%", battery_key, battery_pct
                         )
+
+                    if (
+                        item["id"] == "0x13"
+                        and battery_key == "wh40batt"
+                        and _rain_hw_id
+                    ):
+                        # Use the same hardware ID as the traditional rain readings.
+                        try:
+                            rain_battery_voltage = float(str(item.get("voltage", "")))
+                        except ValueError:
+                            rain_battery_voltage = 0.0
+                        if (
+                            math.isfinite(rain_battery_voltage)
+                            and rain_battery_voltage > 0
+                        ):
+                            all_sensor_items.append(
+                                {
+                                    "id": "wh40_voltage",
+                                    "val": str(rain_battery_voltage),
+                                    "_force_hardware_id": _rain_hw_id,
+                                }
+                            )
 
         # Extract lightning data (WH57 lightning sensor)
         lightning_data = raw_data.get("lightning", [])

@@ -666,7 +666,7 @@ _NON_CHANNEL_LIVE: Dict[str, Any] = {
     ],
     "rain": [
         {"id": "0x0E", "val": "0.0 mm/Hr"},
-        {"id": "0x13", "val": "29.5 mm", "battery": "0"},
+        {"id": "0x13", "val": "29.5 mm", "battery": "5", "voltage": "1.50"},
     ],
     "lightning": [
         {
@@ -755,6 +755,10 @@ async def test_non_channel_families(hass: HomeAssistant, mock_ecowitt_api):
         "ecowitt_local_R40_0x0E": ("sensor.ecowitt_rain_rate_r40", "Rain Rate"),
         "ecowitt_local_R40_0x13": ("sensor.ecowitt_yearly_rain_r40", "Yearly Rain"),
         "ecowitt_local_R40_wh40batt": ("sensor.ecowitt_rain_battery_r40", "Battery"),
+        "ecowitt_local_R40_wh40_voltage": (
+            "sensor.ecowitt_voltage_r40",
+            "Battery Voltage",
+        ),
     }
     for unique_id, (entity_id, name) in expected.items():
         entity = entities[unique_id]
