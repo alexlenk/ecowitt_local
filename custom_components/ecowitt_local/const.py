@@ -819,9 +819,18 @@ SENSOR_TYPES.update(
     )
 )
 
-# WS90/WH90 voltage sensors (capacitor and battery)
+# Rain sensor voltage diagnostics
 SENSOR_TYPES.update(
     {
+        "wh40_voltage": {
+            "name": "Battery Voltage",
+            "entity_name": "Battery Voltage",
+            "unit": "V",
+            "device_class": "voltage",
+            "state_class": "measurement",
+            "entity_category": "diagnostic",
+            "suggested_display_precision": 2,
+        },
         "ws90cap_volt": {
             "name": "WS90 Capacitor Voltage",
             "entity_name": "Capacitor Voltage",
