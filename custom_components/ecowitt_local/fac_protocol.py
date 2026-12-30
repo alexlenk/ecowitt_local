@@ -523,8 +523,8 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
 
     The output mirrors the gateway HTTP API: ``wh25`` carries the indoor
     sensor plus the barometer, ``common_list`` the outdoor and wind sensors,
-    ``rain`` the tipping-bucket totals, ``ch_aisle`` the WH31 channels and
-    ``ch_soil`` the WH51 channels.
+    ``rain`` the tipping-bucket totals, ``ch_aisle`` the WH31 channels,
+    ``ch_soil`` the WH51 channels and ``ch_pm25`` the WH41 channels.
     """
     common: List[Dict[str, Any]] = []
 
@@ -635,6 +635,25 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
         # The coordinator reads "Normal" as dry and anything else as a leak.
         leaks.append({"channel": str(ch), "status": "Normal" if state == 0 else "Leak"})
 
+    # WH41 PM2.5 channels. Channel 1 has unnumbered field names.
+    ch_pm25: List[Dict[str, Any]] = []
+    for ch, now_field, avg_field in (
+        (1, "pm25", "pm25_24avg"),
+        (2, "pm25_ch2", "pm25_24avg2"),
+        (3, "pm25_ch3", "pm25_24avg3"),
+        (4, "pm25_ch4", "pm25_24avg4"),
+    ):
+        pm25 = _scaled(raw.get(now_field, INVALID_U16), INVALID_U16)
+        pm25_24h = _scaled(raw.get(avg_field, INVALID_U16), INVALID_U16)
+        if pm25 is None and pm25_24h is None:
+            continue
+        pm_item: Dict[str, Any] = {"channel": str(ch)}
+        if pm25 is not None:
+            pm_item["pm25"] = pm25
+        if pm25_24h is not None:
+            pm_item["pm25_24h"] = pm25_24h
+        ch_pm25.append(pm_item)
+
     # WH45 / WH46 combo sensor: CO2, particulates, temperature and humidity.
     co2: List[Dict[str, Any]] = []
     if "co2" in raw:
@@ -672,6 +691,8 @@ def livedata_to_json(raw: Dict[str, int]) -> Dict[str, Any]:
         result["ch_soil"] = ch_soil
     if leaks:
         result["ch_leak"] = leaks
+    if ch_pm25:
+        result["ch_pm25"] = ch_pm25
     if co2:
         result["co2"] = co2
     return result
@@ -755,7 +776,9 @@ class FacClient:
                     )
                     await self.close()
             raise FacProtocolError(
-                f"command 0x{command:02X} failed: {last_error}"
+                # str() of a timeout is empty, so name the error type too.
+                f"command 0x{command:02X} failed: "
+                f"{type(last_error).__name__}: {last_error}"
             ) from last_error
 
     async def _read_frame(self, command: int) -> bytes:

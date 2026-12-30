@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.3] - 2026-12-30
+
+### Fixed
+- **WH41 PM2.5 sensors on GW1000B and other binary-protocol gateways**: the WH41 was recognized as a device, but its PM2.5 readings were decoded and then dropped, so no PM2.5 entities appeared. All four channels now report the current PM2.5 concentration and the 24-hour average. The binary live data has no per-sensor battery level or AQI value for the WH41, so those entities are not created. Thanks to @axxelh for the report (issue #311).
+- **Binary protocol errors name their cause**: a gateway that did not answer in time was logged as "command 0x27 failed:" with nothing after it. The message now includes the error type, e.g. "TimeoutError" (issue #311).
+
 ## [1.12.2] - 2026-12-23
 
 ### Fixed
