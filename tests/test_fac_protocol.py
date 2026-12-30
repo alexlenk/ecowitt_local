@@ -254,6 +254,22 @@ class TestLivedata:
             {"channel": "2", "status": "Leak"},
         ]
 
+    def test_livedata_to_json_builds_ch_pm25(self):
+        """WH41 readings were decoded but never handed on (#311)."""
+        payload = bytes.fromhex(
+            "2a00554d0040"  # CH1: 8.5 now, 6.4 over 24 h
+            "5100004effff"  # CH2: 0 now, no average yet
+            "52ffff4f0007"  # CH3: average only
+            "53ffff50ffff"  # CH4: no reading
+        )
+        data = livedata_to_json(parse_livedata(payload))
+        assert data["ch_pm25"] == [
+            {"channel": "1", "pm25": "8.5", "pm25_24h": "6.4"},
+            {"channel": "2", "pm25": "0"},
+            {"channel": "3", "pm25_24h": "0.7"},
+        ]
+        assert "ch_pm25" not in livedata_to_json({})
+
     def test_livedata_to_json_skips_invalid_sentinels(self):
         data = livedata_to_json(
             {
@@ -755,7 +771,8 @@ class TestFacClientFailures:
         port = server.sockets[0].getsockname()[1]
         try:
             client = FacClient("127.0.0.1", port=port, timeout=0.3)
-            with pytest.raises(FacProtocolError):
+            # A timeout has no message of its own, so its type is reported.
+            with pytest.raises(FacProtocolError, match="failed: TimeoutError"):
                 await client.get_version()
             assert client._writer is None
         finally:
@@ -858,12 +875,14 @@ class TestApiFacMode:
         raw = parse_livedata(parse_frame(LIVEDATA_REPLY)[1])
         raw["leak1"] = 1  # WH55 channel 1 reports water
         raw["sr"] = 100000  # 0.1 lux steps
+        raw.update({"pm25_ch2": 123, "pm25_24avg2": 98})  # WH41 on channel 2
         client = MagicMock()
         client.get_livedata_info = AsyncMock(return_value=livedata_to_json(raw))
         client.get_sensors_info = AsyncMock(
             return_value=parse_sensor_ids(
                 CMD_READ_SENSOR_ID_NEW, parse_frame(SENSOR_ID_NEW_REPLY)[1]
             )
+            + parse_sensor_ids(CMD_READ_SENSOR_ID_NEW, bytes.fromhex("1700a108080004"))
         )
         client.close = AsyncMock()
         api = await self._fac_api(client)
@@ -905,6 +924,9 @@ class TestApiFacMode:
         # Particulates arrive in 0.1 ug/m3 steps.
         assert entity("pm10_co2", "00A10707")["state"] == 2.5
         assert entity("pm25_co2", "00A10707")["state"] == 1.9
+        # WH41 PM2.5 channels get their readings on their own device (#311).
+        assert entity("pm25_ch2", "00A10808")["state"] == 12.3
+        assert entity("pm25_avg_24h_ch2", "00A10808")["state"] == 9.8
         # The signal level (0-4) becomes a percentage.
         assert entity("signal_00000010", "00000010")["state"] == "25"
 
