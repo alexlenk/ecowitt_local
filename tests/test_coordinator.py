@@ -2336,6 +2336,80 @@ async def test_coordinator_rain_uses_wh40batt_when_no_wh69(coordinator):
 
 
 @pytest.mark.asyncio
+async def test_coordinator_wh40_voltage_stays_on_wh40_with_ws90(coordinator):
+    """The two rain blocks can report battery voltage for different devices."""
+    coordinator.sensor_mapper.update_mapping(
+        [
+            {"id": "A1B2", "img": "wh40", "type": "3", "signal": "4"},
+            {"id": "C3D4", "img": "ws90", "type": "1", "signal": "4"},
+        ]
+    )
+    raw_data = {
+        "rain": [{"id": "0x13", "val": "33.3 mm", "battery": "5", "voltage": "1.50"}],
+        "piezoRain": [
+            {"id": "0x13", "val": "12.3 mm", "battery": "4", "voltage": "2.32"}
+        ],
+    }
+
+    processed = await coordinator._process_live_data(raw_data)
+    sensors = processed["sensors"]
+
+    assert coordinator.sensor_mapper.get_hardware_id("wh40_voltage") == "A1B2"
+    voltage = sensors["sensor.ecowitt_voltage_a1b2"]
+    assert voltage["sensor_key"] == "wh40_voltage"
+    assert voltage["state"] == pytest.approx(1.5)
+    assert voltage["unit_of_measurement"] == "V"
+    assert voltage["device_class"] == "voltage"
+    assert voltage["entity_category"] == "diagnostic"
+    assert sensors["sensor.ecowitt_rain_battery_a1b2"]["state"] == "100"
+    assert sensors["sensor.ecowitt_yearly_rain_a1b2"]["state"] == pytest.approx(33.3)
+    assert sensors["sensor.ecowitt_voltage_c3d4"]["state"] == pytest.approx(2.32)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("voltage", [None, "--", "NaN", "0"])
+async def test_coordinator_wh40_skips_unusable_voltage(coordinator, voltage):
+    """Gateways may omit voltage or send a value that cannot be used."""
+    coordinator.sensor_mapper.update_mapping(
+        [{"id": "A1B2", "img": "wh40", "type": "3", "signal": "4"}]
+    )
+    rain_item = {"id": "0x13", "val": "33.3 mm", "battery": "5"}
+    if voltage is not None:
+        rain_item["voltage"] = voltage
+
+    processed = await coordinator._process_live_data({"rain": [rain_item]})
+
+    assert "sensor.ecowitt_voltage_a1b2" not in processed["sensors"]
+    assert processed["sensors"]["sensor.ecowitt_rain_battery_a1b2"]["state"] == "100"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other_gauge", [None, "wn20"])
+async def test_coordinator_wh40_voltage_requires_selected_wh40(
+    coordinator, other_gauge
+):
+    """A WH40 voltage entity requires a mapped WH40 as the rain block's source."""
+    coordinator._include_inactive = True
+    if other_gauge:
+        coordinator.sensor_mapper.update_mapping(
+            [
+                {"id": "A1B2", "img": "wh40", "type": "3", "signal": "2"},
+                {"id": "E5F6", "img": "wn20", "type": "70", "signal": "4"},
+            ]
+        )
+    raw_data = {
+        "rain": [{"id": "0x13", "val": "33.3 mm", "battery": "5", "voltage": "1.50"}]
+    }
+
+    processed = await coordinator._process_live_data(raw_data)
+
+    assert all(
+        sensor["sensor_key"] != "wh40_voltage"
+        for sensor in processed["sensors"].values()
+    )
+
+
+@pytest.mark.asyncio
 async def test_coordinator_rain_uses_wn20batt_when_no_wh69_or_wh40(coordinator):
     """Test that rain array battery falls back to wn20batt when neither WH69 nor WH40 is registered."""
     coordinator.sensor_mapper.update_mapping(

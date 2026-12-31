@@ -437,6 +437,7 @@ class SensorMapper:
                     "0x12",  # Monthly rain
                     "0x13",  # Yearly rain
                     "wh40batt",
+                    "wh40_voltage",  # Battery voltage (V)
                 ]
             )
         elif sensor_type.lower() in ("wn20", "rain mini"):
